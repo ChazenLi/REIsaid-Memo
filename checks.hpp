@@ -1,10 +1,21 @@
 // Drive only the dialogs owned by the test windows on this UI thread.
 bool viewedWhileWriting = false;
 void CALLBACK answerMemoDialog(HWND, UINT, UINT_PTR timer, DWORD) {
-    HWND dialog = GetActiveWindow();
+    HWND dialog = nullptr;
+    EnumThreadWindows(GetCurrentThreadId(), [](HWND h, LPARAM p) -> BOOL {
+        auto owner = GetWindow(h, GW_OWNER);
+        wchar_t cls[32]{};
+        GetClassNameW(h, cls, 32);
+        if (IsWindowVisible(h) && !wcscmp(cls, L"#32770") &&
+            (owner == memo::alert || owner == memo::board || owner == memo::editor)) {
+            *reinterpret_cast<HWND *>(p) = h;
+            return FALSE;
+        }
+        return TRUE;
+    }, LPARAM(&dialog));
     if (!dialog) return;
     HWND owner = GetWindow(dialog, GW_OWNER);
-    if (owner == memo::alert && memo::textOf(dialog) == L"零语 Memo · 待办详情") {
+    if (owner == memo::alert) {
         KillTimer(nullptr, timer);
         viewedWhileWriting = FindWindowExW(dialog, nullptr, L"Static", L"复查") != nullptr;
         PostMessageW(dialog, WM_CLOSE, 0, 0);
@@ -409,20 +420,24 @@ int checks(W args) {
             SetWindowTextW(item(Input), L"    code()\r\n");
             SendMessageW(board, WM_QUERYENDSESSION, 0, ENDSESSION_LOGOFF);
             {
-                optional<Draft> recovered;
-                auto savedBook = readBook(&recovered);
+                auto savedBook = readBook();
+                auto recovered = savedBook.recovery;
                 check(recovered && recovered->text == L"    code()\r\n" && !recovered->task &&
                       savedBook.note == L"原便签\r\n会议记录", "Memo logoff checkpoints draft without submitting");
                 if (recovered) {
                     ShowWindow(editor, SW_HIDE);
                     compose(recovered->task, recovered->index, &*recovered);
+                    SendMessageW(item(Pin), BM_CLICK, 0, 0);
+                    memo::flush();
+                    recovered = readBook().recovery;
+                    check(recovered && recovered->text == L"    code()\r\n",
+                          "Memo board autosave preserves recovered draft");
+                    SendMessageW(item(Pin), BM_CLICK, 0, 0);
                 }
             }
             SendMessageW(item(Submit), BM_CLICK, 0, 0);
             check(readBook().note.ends_with(L"\r\n    code()\r\n"), "Memo quick note preserves indentation and newline");
-            optional<Draft> staleDraft;
-            readBook(&staleDraft);
-            check(!staleDraft, "Memo submitted recovery cannot duplicate on restart");
+            check(!readBook().recovery, "Memo submitted recovery cannot duplicate on restart");
             SendMessageW(item(Add), BM_CLICK, 0, 0);
             DateTime_SetSystemtime(item(Date), GDT_NONE, nullptr);
             compose(true);
@@ -480,10 +495,25 @@ int checks(W args) {
                 book.tasks.push_back({L"甲", now-120});
                 book.tasks.push_back({L"乙", now-60});
                 updateTasks(0);
+                compose(true, 0);
+                compose(true, 2);
+                check(editing == 2 && textOf(item(Input)) == L"乙", "Memo switches clean editor to requested task");
+                if (editing != 2) {
+                    closeEditor();
+                    compose(true, 2);
+                }
+                setTime(now+3600);
+                SendMessageW(board, WM_QUERYENDSESSION, 0, ENDSESSION_LOGOFF);
                 SendMessageW(item(Ack), BM_CLICK, 0, 0);
+                check(selection() == 0, "Memo independent reminder keeps board selection");
+                auto pendingEdit = readBook().recovery;
+                check(pendingEdit && pendingEdit->index == 2 && pendingEdit->due > now,
+                      "Memo reminder action preserves checkpointed task edit");
                 check(ringing == 2 && book.tasks[1].acknowledged && !book.tasks[1].done,
                       "Memo acknowledging advances queue without completing");
                 SendMessageW(item(Finish), BM_CLICK, 0, 0);
+                SendMessageW(item(Submit), BM_CLICK, 0, 0);
+                check(readBook().tasks.at(2).done, "Memo stale edit cannot reopen a just-completed reminder");
                 check(!IsWindowVisible(alert) && readBook().nextDue(now+3600) == -1,
                       "Memo finishing last reminder clears queue across restart");
                 ShowWindow(board, SW_SHOW);

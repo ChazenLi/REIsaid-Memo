@@ -30,7 +30,6 @@ Book book;
 bool failed = false, dirty = false, changing = false, taskMode = false;
 int editing = -1, ringing = -1;
 time_t initialDue = 0;
-bool checkpointed = false;
 HFONT typeface[3]{};
 
 bool owns(HWND h) {
@@ -228,7 +227,7 @@ bool hasDraft() {
            textOf(item(Input)) != (editing < 0 ? W{} : book.tasks[editing].title);
 }
 void compose(bool task, int index = -1, const Draft *restore = nullptr) {
-    if (!IsWindowVisible(editor) || (editing < 0 && !hasDraft())) {
+    if (!IsWindowVisible(editor) || (!hasDraft() && !book.recovery)) {
         editing = index;
         setTime(index < 0 ? time(nullptr) + 1800 : book.tasks[index].due);
         initialDue = chosenTime();
@@ -258,11 +257,11 @@ bool checkpoint() {
     if (!hasDraft())
         return flush();
     Draft draft{textOf(item(Input)), taskMode, editing, taskMode ? chosenTime() : 0};
-    if (draft.due < 0 || !writeBook(book, &draft))
-        return false;
+    if (draft.due < 0) return false;
+    book.recovery = std::move(draft);
+    if (!writeBook(book)) return false;
     KillTimer(board, saveTimer);
     failed = dirty = false;
-    checkpointed = true;
     return true;
 }
 bool closeEditor() {
@@ -271,9 +270,11 @@ bool closeEditor() {
     if (hasDraft() &&
         MessageBoxW(editor, L"放弃这次未保存的输入？", L"零语 Memo", MB_YESNO | MB_DEFBUTTON2) != IDYES)
         return false;
-    if (checkpointed && !commit(book, editor))
-        return false;
-    checkpointed = false;
+    if (book.recovery) {
+        Book next = book;
+        next.recovery.reset();
+        if (!commit(std::move(next), editor)) return false;
+    }
     ShowWindow(editor, SW_HIDE);
     editing = -1;
     return true;
@@ -314,15 +315,14 @@ void submit() {
             if (!same) {
                 t.due = due;
                 t.acknowledged = false;
-                if (due)
-                    t.done = false;
+                // Only an explicit reopen may undo completion in another window.
             }
         }
     } else
         next.append(text);
+    next.recovery.reset();
     if (!commit(std::move(next), editor))
         return;
-    checkpointed = false;
     ShowWindow(editor, SW_HIDE);
     editing = -1;
     if (taskMode)
@@ -359,11 +359,14 @@ void changeTask(int id) {
     }
     Book next = book;
     auto &t = next.tasks[i];
-    if (id == Remove)
+    if (id == Remove) {
+        if (next.recovery && next.recovery->index > i) --next.recovery->index;
         next.tasks.erase(next.tasks.begin() + i);
-    else if (id == Later)
+    } else if (id == Later) {
         t.due = time(nullptr) + 600;
-    else if (id == Ack)
+        if (next.recovery && next.recovery->index == i && next.recovery->due == initialDue)
+            next.recovery->due = t.due / 60 * 60;
+    } else if (id == Ack)
         t.acknowledged = true;
     else {
         t.done = !t.done;
@@ -379,7 +382,7 @@ void changeTask(int id) {
             setTime(book.tasks[i].due);
         initialDue = book.tasks[i].due / 60 * 60;
     }
-    updateTasks(i);
+    updateTasks(reminder ? selection() : i);
 }
 
 void paint(HWND h, HDC dc) {
@@ -585,10 +588,6 @@ LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         return 0;
     case WM_QUERYENDSESSION:
         return h != board || checkpoint();
-    case WM_ENDSESSION:
-        if (h == board && !w && checkpointed)
-            changed();
-        return 0;
     case WM_CLOSE:
         if (h == editor)
             closeEditor();
@@ -682,9 +681,8 @@ bool createWindows() {
     return true;
 }
 bool start() {
-    optional<Draft> recovery;
     try {
-        book = readBook(&recovery);
+        book = readBook();
     } catch (...) {
         MessageBoxW(
             nullptr,
@@ -699,8 +697,7 @@ bool start() {
     position(board, {book.x, book.y});
     if (book.top)
         ShowWindow(board, SW_SHOWNOACTIVATE);
-    if (recovery) {
-        checkpointed = true;
+    if (auto &recovery = book.recovery) {
         compose(recovery->task, recovery->index, &*recovery);
     }
     return true;

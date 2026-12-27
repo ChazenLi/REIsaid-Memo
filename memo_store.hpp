@@ -21,6 +21,7 @@ struct Draft {
 struct Book {
     W note;
     vector<Task> tasks;
+    optional<Draft> recovery;
     bool top = false;
     int x = CW_USEDEFAULT, y = CW_USEDEFAULT;
 
@@ -69,9 +70,7 @@ W stamp(time_t value) {
     swprintf_s(buf, L"%04d-%02d-%02d  %02d:%02d", d.wYear, d.wMonth, d.wDay, d.wHour, d.wMinute);
     return buf;
 }
-Book readBook(optional<Draft> *recovery = nullptr) {
-    if (recovery)
-        recovery->reset();
+Book readBook() {
     auto path = home / L"memo.json";
     Book b;
     if (!fs::exists(path))
@@ -91,18 +90,18 @@ Book readBook(optional<Draft> *recovery = nullptr) {
             throw runtime_error("memo task");
         b.tasks.push_back(std::move(task));
     }
-    if (recovery && j.contains("draft")) {
+    if (j.contains("draft")) {
         const auto &d = j.at("draft");
         Draft draft{wide(d.at("text")), d.at("task").get<bool>(), d.at("index").get<int>(),
                     d.at("due").get<time_t>()};
         if (draft.index < -1 || draft.index >= int(b.tasks.size()) || (draft.index >= 0 && !draft.task) ||
             draft.due < 0 || (draft.due && !localTime(draft.due).wYear))
             throw runtime_error("memo draft");
-        *recovery = std::move(draft);
+        b.recovery = std::move(draft);
     }
     return b;
 }
-bool writeBook(const Book &b, const Draft *draft = nullptr) {
+bool writeBook(const Book &b) {
     try {
         J j = {{"version", 1}, {"note", utf(b.note)}, {"top", b.top}, {"x", b.x},
                {"y", b.y},     {"tasks", J::array()}};
@@ -111,7 +110,7 @@ bool writeBook(const Book &b, const Draft *draft = nullptr) {
                                   {"due", t.due},
                                   {"done", t.done},
                                   {"acknowledged", t.acknowledged}});
-        if (draft)
+        if (auto &draft = b.recovery)
             j["draft"] = {{"text", utf(draft->text)},
                           {"task", draft->task},
                           {"index", draft->index},
