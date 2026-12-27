@@ -1,0 +1,617 @@
+int checks(W args) {
+    ofstream log("checks.log");
+    int bad = 0;
+    auto check = [&](bool ok, string name) {
+        log << (ok ? "PASS " : "FAIL ") << name << endl;
+        if (!ok)
+            bad++;
+    };
+    setField(1, L"https://example.org/v1");
+    setField(2, L"not-a-key");
+    setField(3, L"text");
+    setField(4, L"vision");
+    check(get(1) == L"https://example.org/v1" && get(2) == L"not-a-key" && get(3) == L"text" &&
+              get(4) == L"vision",
+          "settings read/write");
+    check((GetWindowLongW(field(2), GWL_STYLE) & ES_PASSWORD) != 0, "masked key");
+    // Exercise the real Windows accessibility provider on our own controls only.
+    SetWindowPos(settings, HWND_BOTTOM, -30000, -30000, 0, 0, SWP_NOACTIVATE | SWP_NOSIZE | SWP_SHOWWINDOW);
+    LoadLibraryW(L"msftedit.dll");
+    HWND sample = CreateWindowExW(0, L"RICHEDIT50W", L"Gene expression increased.",
+                                  WS_CHILD | WS_VISIBLE | ES_MULTILINE | ES_NOHIDESEL, 2, 2, 480, 50,
+                                  settings, nullptr, GetModuleHandleW(nullptr), nullptr);
+    // Keep the off-screen fixture independent of desktop focus changes.
+    SendMessageW(sample, EM_SETSEL, 5, 15);
+    atomic_bool done = false;
+    bool protectedInput = false;
+    W picked;
+    Job selectedJob;
+    thread probe([&] {
+        Apartment com;
+        ComPtr<IUIAutomation> ui;
+        if (SUCCEEDED(
+                CoCreateInstance(CLSID_CUIAutomation, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&ui)))) {
+            ComPtr<IUIAutomationElement> key, edit;
+            BOOL flag = FALSE;
+            if (SUCCEEDED(ui->ElementFromHandle(field(2), &key)) && key &&
+                SUCCEEDED(key->get_CurrentIsPassword(&flag)))
+                protectedInput = flag;
+            ComPtr<IUIAutomationTextPattern> pat;
+            ComPtr<IUIAutomationTextRangeArray> selections;
+            ComPtr<IUIAutomationTextRange> selectedRange;
+            if (SUCCEEDED(ui->ElementFromHandle(sample, &edit)) && edit &&
+                SUCCEEDED(edit->GetCurrentPatternAs(UIA_TextPatternId, IID_PPV_ARGS(&pat))) && pat &&
+                SUCCEEDED(pat->GetSelection(&selections)) && selections &&
+                SUCCEEDED(selections->GetElement(0, &selectedRange)) && selectedRange)
+                picked = rangeText(selectedRange.Get(), 128);
+            if (edit)
+                readSelection(edit.Get(), selectedJob);
+            if (picked != L"expression")
+                log << "provider " << (bool)edit << " pattern " << (bool)pat << " ranges " << (bool)selections
+                    << " text=" << utf(picked) << endl;
+        }
+        done = true;
+    });
+    while (!done) {
+        MSG msg{};
+        while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+        Sleep(5);
+    }
+    probe.join();
+    check(protectedInput, "UIA password flag");
+    check(picked == L"expression", "UIA RichEdit selection");
+    check(selectedJob.text == L"expression", "readSelection through Windows UIA");
+    check(documentCandidate(UIA_HyperlinkControlTypeId) && documentCandidate(UIA_TextControlTypeId) &&
+              !documentCandidate(UIA_EditControlTypeId) && !documentCandidate(UIA_WindowControlTypeId),
+          "bounded PDF document lookup candidates");
+    check(primaryFormat(CF_HDROP) && backupFormat(CF_HDROP) && !imageFormat(CF_HDROP),
+          "file list preserved as opaque block");
+    check(backupFormat(RegisterClipboardFormatW(L"WeChat_RichEdit_Format")) &&
+              backupFormat(RegisterClipboardFormatW(L"QQ_Unicode_RichEdit_Format")) &&
+              backupFormat(RegisterClipboardFormatW(L"x-application-mimetype-xwechat")) &&
+              !backupFormat(RegisterClipboardFormatW(L"UnknownTestObject")),
+          "messaging clipboard metadata only");
+    phase = Phase::Notice;
+    check(speaker() == L"绫波丽说", "speaker retained in notice");
+    phase = Phase::Answer;
+    active.example = true;
+    check(speaker() == L"绫波丽举例说", "example speaker");
+    active = {};
+    W synthetic = L"c:\\examples\\sample.exe";
+    draft.apps[synthetic] = {true, false, true};
+    addPath(synthetic);
+    choose(0);
+    check(SendMessageW(field(10), CB_GETCURSEL, 0, 0) == 0 && !IsDlgButtonChecked(settings, 20) &&
+              !IsDlgButtonChecked(settings, 21),
+          "application exception unchecked");
+    CheckDlgButton(settings, 22, BST_UNCHECKED);
+    updateRule();
+    check(!draft.apps.at(synthetic).copy, "disable fallback");
+    check(baseURL(L"https://example.org/") == L"https://example.org/v1" &&
+              baseURL(L"https://example.org/v1/chat/completions") == L"https://example.org/v1",
+          "base URL normalization");
+    check(appName(L"d:\\tools\\craft\\pdf\\pdfcraft.exe") == L"PdfCraft" && appName(L"craft.exe") == L"Craft",
+          "distinct Craft applications");
+    Config installed;
+    discover(installed);
+    for (const auto &[path, r] : installed.apps)
+        log << "FOUND " << utf(appName(path)) << endl;
+    check(
+        all_of(installed.apps.begin(), installed.apps.end(), [](auto &item) { return item.second.enabled; }),
+        "discovered apps inherit global selection");
+    if (!installed.apps.empty()) {
+        auto &rule = installed.apps.begin()->second;
+        rule = {true, false, false};
+        discover(installed);
+        check(rule.enabled && !rule.context && !rule.copy, "discovery preserves rules");
+    }
+    home = fs::temp_directory_path() /
+           (L"REIsaidTest-" + to_wstring(GetCurrentProcessId()) + L"-" + to_wstring(GetTickCount64()));
+    draft.key = L"not-a-real-test-key";
+    draft.model = L"unit-test";
+    for (int i = 0; i < 3; ++i) {
+        UINT w = 0, h = 0;
+        auto p = portraitPixels(i);
+        check(p && SUCCEEDED(p->GetSize(&w, &h)) && w == h && w >= 78, "portrait resource " + to_string(i));
+    }
+    draft.motion = false;
+    draft.portrait = 2;
+    save(draft);
+    auto saved = readConfig();
+    check(!saved.motion, "motion preference roundtrip");
+    check(tray.hIcon != nullptr, "REIsaid icon resource");
+    check(rise(0) > rise(80) && rise(80) > 0 && rise(160) == 0, "reply transition timing");
+    check(saved.portrait == 2, "portrait choice saved");
+    check(saved.key == draft.key && saved.model == draft.model && saved.apps.at(synthetic).enabled &&
+              !saved.apps.at(synthetic).copy,
+          "configuration roundtrip");
+    check(saved.allows(L"c:\\new-reader.exe") && saved.allows(synthetic) && !saved.allows(L""),
+          "global auto covers unregistered apps");
+    check(!Rule{}.context && Rule{}.copy, "new app selected text only");
+    CheckDlgButton(settings, 20, BST_CHECKED);
+    updateRule();
+    save(draft);
+    auto excluded = readConfig();
+    check(!excluded.allows(synthetic) && excluded.allows(L"other.exe"), "per-app exception persisted");
+    J legacy;
+    {
+        ifstream file(home / L"settings.json");
+        file >> legacy;
+    }
+    legacy.erase("automatic");
+    legacy["apps"][utf(synthetic)] = {false, true, false};
+    legacy["apps"]["reader.exe"] = {true, true, true};
+    {
+        ofstream file(home / L"settings.json");
+        file << legacy;
+    }
+    cfg = readConfig();
+    check(cfg.allows(synthetic) && !cfg.apps.at(synthetic).context && !cfg.apps.at(synthetic).copy &&
+              cfg.apps.at(L"reader.exe").context,
+          "legacy discovery migration keeps copy opt-out and existing context");
+    SendMessageW(mainWin, WM_HOTKEY, 3, 0);
+    check(!cfg.allows(L"reader.exe") && !cfg.allows(L"new.exe") && !readConfig().automatic,
+          "Alt P pauses globally and saves");
+    SendMessageW(mainWin, WM_HOTKEY, 3, 0);
+    check(cfg.allows(L"reader.exe") && cfg.allows(L"new.exe") && readConfig().automatic,
+          "Alt P resumes globally");
+    cfg = {};
+    check(!autoCopySafe(L"windowsterminal.exe", UIA_DocumentControlTypeId) &&
+              !autoCopySafe(L"test.exe", UIA_ButtonControlTypeId) &&
+              autoCopySafe(L"reader.exe", UIA_DocumentControlTypeId),
+          "no automatic copy in terminal and buttons");
+    check(sensitiveSelection(L"Bearer abcdefghijklmnopqrstuvwxyz") &&
+              !sensitiveSelection(L"risk-factor expression in groups"),
+          "sensitive selection heuristic");
+    {
+        notes::Note note{L"Selection `\n```",
+                         {L"中文译文", LR"(理解 \(x_i\) 和 \[\frac{1}{n}\sum_i x_i\] 的关系。)", L"示例"},
+                         1};
+        W single = notes::render(note, {});
+        check(single.find(L"## 解读") != W::npos && single.find(L"中文译文") == W::npos &&
+                  single.find(L"Selection") == W::npos && single.find(L"示例") == W::npos,
+              "export only current reply by default");
+        check(single.find(L"$x_i$") != W::npos &&
+                  single.find(L"\n\n$$\n\\frac{1}{n}\\sum_i x_i\n$$\n\n") != W::npos,
+              "markdown inline and display math");
+        W combined = notes::render(note, {true, true});
+        check(combined.find(L"````text\nSelection") != W::npos &&
+                  combined.find(L"中文译文") < combined.find(L"## 解读") &&
+                  combined.find(L"## 解读") < combined.find(L"示例"),
+              "export original fenced and all answers in order");
+        W literal = LR"(`\(code\)` $x$ \[unfinished)";
+        check(notes::markdownBody(literal) == literal,
+              "preserve code, dollar math and incomplete delimiters");
+        fs::path path = home / L"中文笔记.md";
+        check(notes::validTarget(notes::suggestedName()) && !notes::validTarget(L"notes.md.txt") &&
+                  !notes::validTarget(L"test:ads.md"),
+              "Markdown-only filename");
+        check(notes::markdownPath(L"我的笔记") == L"我的笔记.md" &&
+                  notes::markdownPath(L"draft.MD") == L"draft.MD" &&
+                  notes::markdownPath(L"notes.v2") == L"notes.v2.md",
+              "automatic Markdown extension");
+        DWORD problem = 0;
+        check(!notes::writeNote(home / L"missing" / L"note.md", single, &problem) &&
+                  problem == ERROR_PATH_NOT_FOUND && !notes::failureMessage(problem).empty(),
+              "save error carries Windows reason");
+        auto readFile = [&]() {
+            ifstream src(path, ios::binary);
+            return string(istreambuf_iterator<char>(src), {});
+        };
+        check(notes::writeNote(path, single) && readFile() == utf(single), "UTF-8 note on Chinese path");
+        check(!notes::writeNote(path, combined, &problem, false) && readFile() == utf(single),
+              "unconfirmed overwrite rejected");
+        HANDLE lockFile =
+            CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+        bool blocked = lockFile != INVALID_HANDLE_VALUE && !notes::writeNote(path, combined);
+        if (lockFile != INVALID_HANDLE_VALUE)
+            CloseHandle(lockFile);
+        check(blocked && readFile() == utf(single), "failed replacement leaves original note intact");
+        check(notes::writeNote(path, combined) && readFile() == utf(combined), "replace complete Markdown");
+        fs::remove(path);
+        ComPtr<IFileSaveDialog> dialog;
+        ComPtr<IFileDialogCustomize> controls;
+        bool ready = SUCCEEDED(CoCreateInstance(CLSID_FileSaveDialog, nullptr, CLSCTX_INPROC_SERVER,
+                                                IID_PPV_ARGS(&dialog))) &&
+                     SUCCEEDED(notes::prepare(dialog.Get(), note, &controls));
+        check(ready && !notes::chosen(controls.Get(), note).combine &&
+                  !notes::chosen(controls.Get(), note).includeOriginal,
+              "native save dialog defaults");
+        check(ready && SUCCEEDED(controls->SetCheckButtonState(notes::mergeId, TRUE)) &&
+                  SUCCEEDED(controls->SetCheckButtonState(notes::sourceId, TRUE)) &&
+                  notes::chosen(controls.Get(), note).combine &&
+                  notes::chosen(controls.Get(), note).includeOriginal,
+              "native save dialog export options");
+    }
+    fs::remove(home / L"settings.json");
+    fs::remove(home);
+    check(language(L"Transformer encoder") == Foreign, "English");
+    check(language(L"本研究采用 Transformer encoder") == Chinese, "mixed");
+    check(language(L"蛋白质序列特征") == Chinese, "Chinese");
+    check(language(L"123.45") == Skip && language(L"#&*") == Skip, "numbers");
+    check(language(L"Ki") == Foreign && language(L"ATP") == Foreign, "terms");
+    check(sentence(L"Foo. Gene ", L"expression", L" increased. More") == L"Gene expression increased.",
+          "context");
+    check(sentence(W(200, L'x'), L"a", L"") == L"", "ambiguous");
+    check(unprotect(protect(L"dummy-key")) == L"dummy-key", "DPAPI roundtrip");
+    HDC dc = GetDC(nullptr);
+    auto bitmap = CreateCompatibleBitmap(dc, 72, 40);
+    ReleaseDC(nullptr, dc);
+    auto img = png(bitmap);
+    DeleteObject(bitmap);
+    check(img.starts_with("iVBOR"), "WIC png");
+    check((GetWindowLongW(card, GWL_EXSTYLE) & WS_EX_NOACTIVATE) != 0, "no activate");
+
+    SetWindowPos(card, nullptr, -30000, -30000, cardWidth, cardHeight, SWP_NOACTIVATE | SWP_NOZORDER);
+    output = W(500, L'译');
+    paintCard(card);
+    check(target && maxY > 0, "native long translation");
+    SendMessageW(card, WM_MOUSEWHEEL, MAKEWPARAM(0, -120), 0);
+    check(scrollY > 0 && scrollY <= maxY, "scroll");
+    target.Reset();
+
+    scrollY = 0;
+    output = L"测试";
+    paintCard(card);
+    check(target && maxY == 0, "opaque rendering");
+    target.Reset();
+
+    {
+        equations::Document doc;
+        auto layout = [&](const W &s, float width = 400.f, bool pending = false) {
+            doc.layout(s, width, pending);
+            return doc.rendered > 0 && doc.failed == 0 && doc.height > 0;
+        };
+        check(layout(LR"(令 \(x_i\) 表示观测值，$n$ 为总数。\[\bar{x}=\frac{1}{n}\sum_{i=1}^n x_i\])") &&
+                  doc.parts.size() == 2 && doc.rendered == 3 &&
+                  doc.parts[0].pieces[1].x > doc.parts[0].pieces[0].x,
+              "inline math and display layout");
+        check(layout(LR"($$\sqrt{\frac{1}{n-1}\sum_{i=1}^{n}(x_i-\bar{x})^2}$$)") && doc.height > 70,
+              "nested radical sum and fraction");
+        check(
+            layout(
+                LR"(\[\begin{aligned}\int_0^a x^2\,dx &= \left[\frac{x^3}{3}\right]_0^a \\ &= \frac{a^3}{3}-0\end{aligned}\])") &&
+                doc.height > 95,
+            "aligned derivation and stretchy brackets");
+        check(
+            layout(
+                LR"(\[f(x)=\begin{cases}x & x\ge0\\-x & x<0\end{cases}\quad A=\begin{bmatrix}\alpha&\beta\\1&0\end{bmatrix}\])"),
+            "cases and matrices");
+        check(layout(LR"(\[\mathcal{L}(\boldsymbol{\theta})=\mathbb{E}_{x\sim p}[\log p_\theta(x)]\])"),
+              "model notation and Greek letters");
+        check(layout(LR"(\[\lim_{x\to0}\frac{\sin x}{x}=1,\quad\sqrt[3]{8}=2\])"), "limit and indexed root");
+        check(!layout(LR"(成本 $20 和 $30)") && doc.failed == 0 && !doc.parts.empty(), "currency stays text");
+        check(!layout(LR"(前文\[\unknown{x}\]后文 \(y^2\))") && doc.rendered == 1 && doc.failed == 1 &&
+                  doc.parts[0].paragraph,
+              "unsupported command keeps source and next formula");
+        check(!layout(LR"(\[\frac{1}{2\])") && doc.failed == 1, "malformed braces");
+        check(!layout(L"\\[" + W(80, L'{') + L"x" + W(80, L'}') + L"\\]") && doc.failed == 1,
+              "math recursion bound");
+        check(!layout(L"\\[" + W(2100, L'x') + L"\\]") && doc.failed == 1, "equation length limit");
+        check(!layout(LR"(推导 \[\frac{1})", 400, true) && doc.failed == 0 && doc.height > 0,
+              "unfinished stream placeholder");
+        check(layout(LR"(推导 \[\frac{1}{2}\])"), "complete streamed fraction");
+        W longEq = LR"(\[y=a_1+b_2+c_3+d_4+e_5+f_6+g_7+h_8+i_9+j_{10}\])";
+        check(layout(longEq, 240) && doc.parts.front().overflow > 0, "long equation stays readable");
+        auto &part = doc.parts.front();
+        float arrow = part.y + part.h + 12;
+        check(doc.pan(230, arrow, 0, true) && part.offset > 0 && doc.pan(10, arrow, 0, true) &&
+                  part.offset == 0,
+              "pan long equation both ways");
+        check(layout(longEq, 750) && doc.parts.front().overflow == 0, "wide resize resets panning");
+        output = longEq;
+        paintCard(card);
+        auto pos = MAKELPARAM(cardWidth - int(149 * scale), int(25 * scale));
+        check(target && mathDoc.rendered == 1 && !rawMath, "native math paint");
+        SendMessageW(card, WM_LBUTTONDOWN, 0, pos);
+        check(rawMath && output == longEq, "view exact source");
+        SendMessageW(card, WM_LBUTTONDOWN, 0, MAKELPARAM(cardWidth - int(149 * scale), int(25 * scale)));
+        check(!rawMath && output == longEq, "restore formula without network");
+        closeCard();
+        check(mathDoc.source.empty() && mathDoc.parts.empty(), "release math cache on close");
+    }
+    active.id = ++serial;
+    output = L"current";
+    SendMessageW(mainWin, RESULT, 0, (LPARAM) new Reply{0, L"stale"});
+    check(output == L"current", "late reply");
+    pinned = true;
+    dismiss();
+    check(active.id != 0, "pinned remains");
+    pinned = false;
+    dismiss();
+    check(!active.id, "transient dismissed");
+    selecting = true;
+    auto oldEpoch = ++selectionEpoch;
+    SendMessageW(mainWin, WM_TIMER, 11, 0);
+    check(!selecting && selectionEpoch != oldEpoch && state == State::Failed, "selection timeout recovery");
+    selecting = true;
+    SendMessageW(mainWin, SELECTED, oldEpoch, (LPARAM) new Job{});
+    check(selecting, "old selection cannot reset current reader");
+    dismiss();
+    {
+        Job probe;
+        probe.issue = CaptureIssue::NoText;
+        check(quietSelection(probe), "automatic empty selection stays quiet");
+        probe.manual = true;
+        check(!quietSelection(probe), "manual empty selection shows guidance");
+        probe.manual = false;
+        probe.issue = CaptureIssue::Changed;
+        check(!quietSelection(probe), "clipboard restore problems stay visible");
+        auto idle = hud::sample(State::Ready, Fault::None, 0, true);
+        auto frame = [](Fault f, unsigned ms, bool moving = true) {
+            return hud::sample(State::Failed, f, ms, moving);
+        };
+        check(hud::sample(State::Reading, Fault::None, 135, true).strength == 0 &&
+                  hud::sample(State::Skipped, Fault::None, 300, true).strength == 0,
+              "no flash for fast skips");
+        check(frame(Fault::Access, 0).light == idle.light && frame(Fault::Access, 160).light != idle.light &&
+                  frame(Fault::Access, 5200).strength == 0,
+              "alarm enters and returns to blue");
+        check(frame(Fault::Access, 500).cuts == 6 && frame(Fault::Network, 500).cuts == 2 &&
+                  frame(Fault::Limited, 500).cuts == 3 && frame(Fault::Service, 500).cuts == 4,
+              "distinct alarm sectors");
+        check(frame(Fault::Network, 160).strength > 0 && frame(Fault::Network, 160).strength < 1 &&
+                  frame(Fault::Network, 320).strength == 1,
+              "rail entry blends for 320 ms");
+        check(frame(Fault::Network, 390).marks[0] != frame(Fault::Network, 770).marks[0] &&
+                  frame(Fault::Network, 390).marks[1] == frame(Fault::Network, 770).marks[1],
+              "rail pulses only active marks");
+        check(frame(Fault::Limited, 90, false).width == frame(Fault::Limited, 1000, false).width &&
+                  frame(Fault::Limited, 90, false).light == frame(Fault::Limited, 1000, false).light,
+              "static warning under reduced motion");
+        check(hud::sample(State::Sending, Fault::None, 210, true).width <
+                  hud::sample(State::Sending, Fault::None, 850, true).width,
+              "blue pulse");
+        reportState(State::Failed, L"test", {}, Fault::Network);
+        hud::started -= 5201;
+        SendMessageW(bar, WM_TIMER, hud::timer, 0);
+        check(state == State::Ready && fault == Fault::None && detail.empty(), "alarm expiry clears error");
+        reportState(State::Sending, L"test");
+        SendMessageW(bar, WM_TIMER, hud::timer, 0);
+        check(state == State::Sending, "old animation tick cannot cancel new request");
+        closeCard();
+        check(state == State::Ready, "cancel clears busy halo");
+    }
+    check(auxiliary(RegisterClipboardFormatW(L"text/x-moz-url-priv")), "Firefox PDF text metadata");
+    active = {};
+    active.text = L"term";
+    output = L"术语";
+    auto small = desiredSize(1400, 960);
+    active.deep = true;
+    output = W(880, L'读');
+    auto big = desiredSize(1400, 960);
+    check(big.cx > small.cx && big.cy > small.cy && big.cy <= 653,
+          "responsive card dimensions and height limit");
+    check(wholeImage(L"README.md").empty(), "reject unsupported image data");
+    active = {};
+    output.clear();
+    if (args.size() > 7) {
+        Config c;
+        c.url = L"http://127.0.0.1:" + args.substr(7) + L"/v1";
+        c.model = L"text-test";
+        c.vision = L"vision-test";
+        c.key = L"test-key";
+        Job j;
+        j.id = serial;
+        j.text = L"expression";
+        j.context = L"Gene expression increased.";
+        check(translate(j, c) == L"表达", "text api");
+        j.context.clear();
+        check(translate(j, c) == L"选区", "context disabled");
+        j.image = wide(img);
+        check(translate(j, c) == L"图像", "vision api");
+        j.image.clear();
+        check((GetWindowLongW(bar, GWL_EXSTYLE) & WS_EX_NOACTIVATE) != 0, "toolbar no activation");
+        check(auxiliary(RegisterClipboardFormatW(L"Chromium internal source RFH token")) &&
+                  !auxiliary(CF_HDROP),
+              "browser clipboard metadata");
+        cfg = c;
+        placeBar();
+        check(!expanded && barAction(30, 30) == 1, "floating ball");
+        expandBar(true);
+        check(barAction(leftWing ? 44 : 104, 36) == 2 && barAction(leftWing ? 190 : 250, 36) == 4 &&
+                  barAction(leftWing ? 260 : 320, 36) == 5 && barAction(leftWing ? 330 : 390, 36) == 6,
+              "ball actions");
+        check(imageFormat(CF_DIB) && imageFormat(RegisterClipboardFormatW(L"WeChatScreenshotFormat")) &&
+                  !imageFormat(CF_HDROP),
+              "screenshot formats");
+        expandBar(false);
+        auto pressShot = []() {
+            expandBar(true);
+            int d = GetDpiForWindow(bar);
+            LPARAM point = MAKELPARAM(MulDiv(leftWing ? 190 : 250, d, 96), MulDiv(37, d, 96));
+            SendMessageW(bar, WM_LBUTTONDOWN, MK_LBUTTON, point);
+            SendMessageW(bar, WM_LBUTTONUP, 0, point);
+        };
+        pressShot();
+        check(IsWindowVisible(overlay) && !IsWindowVisible(bar), "toolbar opens screenshot");
+        SendMessageW(overlay, WM_KEYDOWN, VK_ESCAPE, 0);
+        check(!IsWindowVisible(overlay) && IsWindowVisible(bar), "screenshot cancel");
+        // Use synthetic pixels only, including when a local test server is supplied.
+        captureRegion = [](RECT r) -> HBITMAP {
+            if (r.right - r.left != 96 || r.bottom - r.top != 40)
+                return nullptr;
+            auto screen = GetDC(nullptr);
+            auto b = CreateCompatibleBitmap(screen, 96, 40);
+            auto mem = CreateCompatibleDC(screen);
+            auto old = SelectObject(mem, b);
+            PatBlt(mem, 0, 0, 96, 40, WHITENESS);
+            SelectObject(mem, old);
+            DeleteDC(mem);
+            ReleaseDC(nullptr, screen);
+            return b;
+        };
+        pressShot();
+        SendMessageW(overlay, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(90, 90));
+        SendMessageW(overlay, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(186, 130));
+        SendMessageW(overlay, WM_LBUTTONUP, 0, MAKELPARAM(186, 130));
+        check(state == State::Sending, "screenshot triggers blue ring");
+        captureRegion = grab;
+        for (int i = 0; i < 200; i++) {
+            MSG msg;
+            while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+            if (output == L"图像" && !running)
+                break;
+            Sleep(10);
+        }
+        check(output == L"图像" && IsWindowVisible(card) && !IsWindowVisible(overlay) && IsWindowVisible(bar),
+              "drag screenshot to translated card");
+        closeCard();
+        auto spin = [](auto ready) {
+            for (int retry = 0; retry < 250; retry++) {
+                MSG msg{};
+                while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+                    TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                }
+                if (ready())
+                    return true;
+                Sleep(10);
+            }
+            return false;
+        };
+        auto toggle = []() {
+            auto click = MAKELPARAM(cardWidth - int(70 * scale), cardHeight - int(25 * scale));
+            SendMessageW(card, WM_LBUTTONDOWN, MK_LBUTTON, click);
+            SendMessageW(card, WM_LBUTTONUP, 0, click);
+        };
+        auto exampleClick = []() {
+            auto p = MAKELPARAM(cardWidth - int(148 * scale), cardHeight - int(25 * scale));
+            SendMessageW(card, WM_LBUTTONDOWN, MK_LBUTTON, p);
+            SendMessageW(card, WM_LBUTTONUP, 0, p);
+        };
+        reportState(State::Done);
+        check(spin([] { return state == State::Ready; }), "native timer restores idle after success");
+        bool launched = startPicture(L"card.png", true, {130, 130});
+        check(state == State::Sending, "whole image triggers blue ring");
+        check(launched && spin([] {
+                  return active.whole && active.deep && !running && savedViews[1] == L"图像解读";
+              }),
+              "file to direct interpretation");
+        toggle();
+        check(spin([] { return active.whole && !active.deep && !running && savedViews[0] == L"图像"; }),
+              "file to translation");
+        exampleClick();
+        check(spin([] { return output == L"读图例子" && active.example && !running; }),
+              "image example request");
+        toggle();
+        check(!active.deep && !active.example && output == L"图像", "example back to translation");
+        auto imageNote = snapshotNote();
+        check(imageNote.original.empty() && imageNote.multiple() &&
+                  notes::render(imageNote, {true, true}).find(L"## 原文") == W::npos,
+              "image notes omit source pixels");
+        cfg.model = L"limited";
+        toggle();
+        check(active.deep && output == L"图像解读" && !running, "cached image analysis without network");
+        toggle();
+        check(!active.deep && output == L"图像" && !running, "cached translation without network");
+        int w0 = cardWidth, h0 = cardHeight;
+        auto grip = MAKELPARAM(cardWidth - int(10 * scale), cardHeight - int(10 * scale));
+        SendMessageW(card, WM_LBUTTONDOWN, MK_LBUTTON, grip);
+        SendMessageW(card, WM_LBUTTONUP, 0, grip);
+        output = W(1800, L'译');
+        fitCard();
+        check(customSize && pinned && w0 == cardWidth && h0 == cardHeight, "resize grip locks dimensions");
+        SendMessageW(card, WM_RBUTTONUP, 0, grip);
+        check(!customSize && cardHeight > h0, "auto size reset");
+        closeCard();
+        check(savedViews[0].empty() && savedViews[1].empty() && active.image.empty(),
+              "discard views on close");
+        cfg = c;
+        Job sample;
+        sample.text = L"expression";
+        sample.id = ++serial;
+        sample.deep = true;
+        sample.manual = true;
+        request(sample);
+        check(spin([] { return output == L"英文解读" && !running; }),
+              "manual interpretation without allowlist");
+        check(speaker() == L"绫波丽解释道" && output == L"英文解读", "separate speaker and answer");
+        cfg.motion = false;
+        exampleClick();
+        check(state == State::Sending && !hud::motion, "followup uses reduced motion");
+        check(phase == Phase::Waiting && !animate && canGoBack(), "reduced motion during request");
+        toggle();
+        check(active.deep && phase == Phase::Answer && output == L"英文解读",
+              "cancel follow-up restores answer");
+        check(spin([] { return !running; }) && output == L"英文解读", "stale follow-up ignored");
+        cfg.model = L"limited";
+        exampleClick();
+        check(spin([] { return phase == Phase::Notice && !running; }) && canGoBack(),
+              "error retains preceding answer");
+        check(state == State::Failed && fault == Fault::Limited && detail.find(L"受限") != W::npos,
+              "rate limit reaches HUD");
+        toggle();
+        check(output == L"英文解读" && state == State::Ready, "back after failed follow-up");
+        cfg = c;
+        exampleClick();
+        check(spin([] { return output == L"具体例子" && !running; }) && active.view() == 2,
+              "text example reply");
+        exampleClick();
+        check(active.deep && output == L"英文解读" && !running, "back to cached explanation");
+        check(canExport() && footerAction(18, 175, 306, 200) == 8 && footerAction(217, 175, 536, 200) == 8 &&
+                  footerAction(320, 175, 536, 200) == 3,
+              "export and copy hit areas at minimum and regular width");
+        pendingReply = true;
+        check(!canExport() && footerAction(217, 175, 536, 200) == 0, "no incomplete streaming export");
+        pendingReply = false;
+        auto note = snapshotNote();
+        check(note.original == L"expression" && note.current == 1 && note.replies[2] == L"具体例子" &&
+                  !running,
+              "export snapshot reuses cached answers");
+        exampleClick();
+        check(output == L"具体例子" && !running, "reopen cached example");
+        closeCard();
+        check(!animate && savedViews[2].empty() && !canGoBack(), "no motion or example after close");
+        ShowWindow(bar, SW_HIDE);
+        cfg = c;
+        cfg.model = L"math-stream";
+        Job mathJob;
+        mathJob.text = L"Sample variance";
+        mathJob.deep = true;
+        mathJob.id = ++serial;
+        mathJob.pt = {250, 250};
+        request(mathJob);
+        check(spin([] { return !running && !pendingReply && !savedViews[1].empty(); }) &&
+                  mathDoc.rendered == 2 && mathDoc.failed == 0 && mathDoc.source == output,
+              "SSE to math explanation card");
+        closeCard();
+        mathJob.id = ++serial;
+        mathJob.image = wide(img);
+        mathJob.text.clear();
+        cfg.vision = L"math-stream";
+        request(mathJob);
+        check(spin([] { return !running && !pendingReply && !savedViews[1].empty(); }) &&
+                  mathDoc.rendered == 2 && mathDoc.failed == 0,
+              "vision math prompt and layout");
+        closeCard();
+        cfg = {};
+        j.id = serial;
+        c.model = L"streaming";
+        check(translate(j, c) == L"变构调节", "SSE chunks");
+        c.model = L"fallback";
+        check(translate(j, c) == L"选区", "non-stream fallback");
+        c.model = L"limited";
+        check(translate(j, c).find(L"受限") != W::npos, "429");
+        Fault tag;
+        auto issue = [&](W model, Fault expected) {
+            c.model = model;
+            bool ok;
+            auto value = translate(j, c, true, &ok, &tag);
+            return !value.empty() && !ok && tag == expected;
+        };
+        check(issue(L"denied", Fault::Access), "403 access alarm");
+        check(issue(L"offline", Fault::Network), "broken connection alarm");
+        check(issue(L"gateway", Fault::Service), "502 service alarm");
+        c.model = L"text-test";
+        check(translate(j, c, true, nullptr, &tag) == L"选区" && tag == Fault::None,
+              "success clears alarm type");
+    }
+    return bad;
+}

@@ -1,0 +1,23 @@
+.tools/
+build/
+dist/
+*.zip
+*.obj
+*.o
+*.exe
+*.log
+
+# Local configuration, credentials and generated files
+settings.json
+.env
+.env.*
+*.key
+*.pem
+*.pfx
+*.p12
+*.user
+*.pdb
+.vs/
+out/
+cmake-build-*/
+benchmark.json
