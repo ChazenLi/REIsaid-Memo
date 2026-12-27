@@ -1,14 +1,16 @@
 #pragma once
 void beginShot();
 void menu();
-namespace memo { void quickNote(); }
 void acquire(HWND, POINT, bool, bool deep = false);
 void choosePicture(W path = {});
 void dismiss();
 void notice(POINT, W, W label = {});
 bool barWanted = true, expanded = false, leftWing = true;
+bool translationTools = false;
+enum BarCommand { SwitchTools = 7, QuickEntry, NewTask, ShowBoard };
 #include "album.hpp"
 constexpr int wing = 370, barW = frameSizes[0] + wing, barH = frameSizes[0];
+constexpr UINT_PTR ballClickTimer = 32;
 int ballSize() { return frameSizes[cfg.frame]; }
 int wingTop() { return (ballSize() - 60) / 2; }
 void toggleGlobal();
@@ -21,6 +23,14 @@ void paintBar(Glass &g, int hot = 0, bool open = true, bool left = true, W path 
     g.d->Clear(ColorF(navy));
     if (cfg.frame) album::paint(g, x, float(ballSize()), halo, hot == 1);
     else hud::portrait(g, x, 0, float(ballSize()), halo, hot == 1);
+    int count = memo::pendingCount();
+    if (count) {
+        float cx = x + ballSize() - 19;
+        bool due = memo::ringing >= 0;
+        g.dot(cx, 19, 10, 10, due ? 0xc52736 : ice, 1.6f);
+        g.text(count > 9 ? L"9+" : to_wstring(count), cx - 10, 11, 20, 11.5f,
+               due ? paper : outline, true, true);
+    }
     if (!open) return;
     D2D1_MATRIX_3X2_F previous;
     g.d->GetTransform(&previous);
@@ -35,13 +45,31 @@ void paintBar(Glass &g, int hot = 0, bool open = true, bool left = true, W path 
     W msg = name + L" · 全局划词";
     if (!enabled)
         msg = cfg.automatic ? name + L" · 已排除" : L"全局划词已暂停";
+    if (!translationTools) {
+        msg = memo::ringing >= 0 ? L"有待办到时间了" : L"单击速记  ·  双击查看待办";
+        if (cfg.automatic) msg += L"  ·  自动划词开";
+    }
 
-    if (!detail.empty() && (error || hud::active(state) || (enabled && path == lastPath)))
+    if (!detail.empty() && (error || hud::active(state) || (translationTools && enabled && path == lastPath)))
         msg = detail;
-    g.dot(t + 15, 15, 4, 4, error ? halo.light : enabled ? ice : signal, 1.3f);
+    g.dot(t + 15, 15, 4, 4, error ? halo.light : memo::ringing >= 0 ? signal : ice, 1.3f);
     g.text(msg, t + 25, 6, 203, 12, error ? 0xffddd8 : paper, true);
     hud::rail(g, t + 231, 8, 40, halo);
-    g.text(L"零语  /  00", t + 281, 5, 78, 13, paper, true);
+    g.box(t + 277, 6, 82, 17, 5, hot == SwitchTools ? soft : navy);
+    g.text(translationTools ? L"‹  返回便签" : L"翻译工具  ›", t + 277, 6, 82, 12,
+           hot == SwitchTools ? navy : paper, true, true);
+    if (!translationTools) {
+        W labels[] = {L"悬浮速记", L"＋ 新建待办", L"桌面便签"};
+        if (count) labels[2] += L"  ·  " + to_wstring(count);
+        for (int i = 0; i < 3; ++i) {
+            float a = t + 9 + i * 118;
+            bool active = hot == QuickEntry + i;
+            g.cel(a, 26, 112, 22, 4, active ? soft : i ? secondary : ice, 1.3f, 1.25f);
+            g.text(labels[i], a, 28, 112, 12, i && !active ? paper : outline, true, true);
+        }
+        g.d->SetTransform(previous);
+        return;
+    }
     const wchar_t *names[] = {L"译选区", L"解读选区", L"截图翻译", L"打开整图",
                               cfg.automatic ? L"全局暂停" : L"全局开启"};
     unsigned colors[] = {ice, secondary, secondary, secondary, cfg.automatic ? 0xffaaa2 : ice};
@@ -84,6 +112,7 @@ void expandBar(bool open) {
     if (open && a.right - a.left >= side + span)
         x = clamp<LONG>(x, a.left + (leftWing ? span : 0), a.right - side - (leftWing ? 0 : span));
     expanded = open;
+    translationTools = false;
     shapeBar(x, r.top, dpi);
 }
 void resizeBar() {
@@ -104,6 +133,7 @@ void placeBar() {
     SystemParametersInfoW(SPI_GETWORKAREA, 0, &a, 0);
     int dpi = GetDpiForWindow(bar);
     expanded = false;
+    translationTools = false;
     shapeBar(max(a.left, a.right - MulDiv(ball + 20, dpi, 96)),
              max(a.top, a.bottom - MulDiv(ball + 70, dpi, 96)), dpi);
     ShowWindow(bar, SW_SHOWNOACTIVATE);
@@ -116,6 +146,9 @@ int barAction(int x, int y) {
         return 1;
     y -= wingTop();
     int u = leftWing ? x : x - ball;
+    if (y >= 4 && y < 24 && u >= 274 && u < 362) return SwitchTools;
+    if (!translationTools)
+        return y >= 24 && y < 52 && u >= 7 && u < 361 ? QuickEntry + (u - 7) / 118 : 0;
     return y >= 24 && y < 52 && u >= 7 && u < 362 ? 2 + (u - 7) / 71 : 0;
 }
 LRESULT CALLBACK barProc(HWND h, UINT m, WPARAM w, LPARAM l) {
@@ -123,6 +156,11 @@ LRESULT CALLBACK barProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     static HWND src;
     static POINT down{}, offset{};
     static bool moving;
+    static bool waitingClick;
+    auto cancelClick = [&] {
+        waitingClick = false;
+        KillTimer(h, ballClickTimer);
+    };
     int dpi = GetDpiForWindow(h);
     int action = barAction(MulDiv(GET_X_LPARAM(l), 96, dpi), MulDiv(GET_Y_LPARAM(l), 96, dpi));
     switch (m) {
@@ -160,6 +198,7 @@ LRESULT CALLBACK barProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             GetCursorPos(&p);
             if (!moving && (abs(p.x - down.x) > 4 || abs(p.y - down.y) > 4)) {
                 moving = true;
+                cancelClick();
                 expandBar(false);
                 SetTimer(h, 9, 16, nullptr);
             }
@@ -181,9 +220,17 @@ LRESULT CALLBACK barProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         InvalidateRect(h, nullptr, FALSE);
         return 0;
     case WM_SHOWWINDOW:
+        if (!w) cancelClick();
         hud::schedule(w != 0);
         break;
     case WM_TIMER: {
+        if (w == ballClickTimer) {
+            if (waitingClick && !pressed) {
+                cancelClick();
+                if (IsWindowVisible(h) && !IsWindowVisible(overlay)) memo::quickNote();
+            }
+            return 0;
+        }
         if (w == hud::timer) {
             tickHud();
             return 0;
@@ -214,6 +261,7 @@ LRESULT CALLBACK barProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         return 0;
     }
     case WM_LBUTTONDOWN:
+        if (action != 1) cancelClick();
         if (!action)
             return 0;
         pressed = action;
@@ -234,13 +282,27 @@ LRESULT CALLBACK barProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         GetClientRect(h, &r);
         if (drag || !old || old != action || !PtInRect(&r, {GET_X_LPARAM(l), GET_Y_LPARAM(l)}))
             return 0;
+        if (action == SwitchTools) {
+            translationTools = !translationTools;
+            InvalidateRect(h, nullptr, FALSE);
+            return 0;
+        }
         if (action == 6) {
             toggleGlobal();
             return 0;
         }
         expandBar(false);
+        if (action == QuickEntry) { memo::quickNote(); return 0; }
+        if (action == NewTask) { memo::compose(true); return 0; }
+        if (action == ShowBoard) { memo::showBoard(); return 0; }
         if (action == 1) {
-            memo::quickNote();
+            if (waitingClick) {
+                cancelClick();
+                memo::showBoard();
+            } else {
+                waitingClick = SetTimer(h, ballClickTimer, GetDoubleClickTime(), nullptr) != 0;
+                if (!waitingClick) memo::quickNote();
+            }
             return 0;
         }
         if (action == 5) {
@@ -256,7 +318,7 @@ LRESULT CALLBACK barProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (src == GetForegroundWindow() && src && process(src) != process(mainWin)) {
             acquire(src, p, true, action == 3);
         } else
-            notice(p, L"请先在阅读器里选中文字，再单击悬浮球。");
+            notice(p, L"请先在阅读器里选中文字，再点「译选区」。");
         return 0;
     }
     case WM_CAPTURECHANGED:
@@ -265,6 +327,7 @@ LRESULT CALLBACK barProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         KillTimer(h, 9);
         return 0;
     case WM_RBUTTONUP:
+        cancelClick();
         expandBar(false);
         menu();
         return 0;

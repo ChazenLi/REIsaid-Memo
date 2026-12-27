@@ -1,12 +1,22 @@
 #pragma once
 #include "core.hpp"
 #include <ctime>
+#include <optional>
 
 namespace memo {
 struct Task {
     W title;
     time_t due = 0;
     bool done = false, acknowledged = false;
+    // Stable across Book copies while a modal dialog runs a nested message loop.
+    inline static uint64_t serial = 0;
+    uint64_t id = ++serial;
+};
+struct Draft {
+    W text;
+    bool task;
+    int index;
+    time_t due;
 };
 struct Book {
     W note;
@@ -59,7 +69,9 @@ W stamp(time_t value) {
     swprintf_s(buf, L"%04d-%02d-%02d  %02d:%02d", d.wYear, d.wMonth, d.wDay, d.wHour, d.wMinute);
     return buf;
 }
-Book readBook() {
+Book readBook(optional<Draft> *recovery = nullptr) {
+    if (recovery)
+        recovery->reset();
     auto path = home / L"memo.json";
     Book b;
     if (!fs::exists(path))
@@ -79,9 +91,18 @@ Book readBook() {
             throw runtime_error("memo task");
         b.tasks.push_back(std::move(task));
     }
+    if (recovery && j.contains("draft")) {
+        const auto &d = j.at("draft");
+        Draft draft{wide(d.at("text")), d.at("task").get<bool>(), d.at("index").get<int>(),
+                    d.at("due").get<time_t>()};
+        if (draft.index < -1 || draft.index >= int(b.tasks.size()) || (draft.index >= 0 && !draft.task) ||
+            draft.due < 0 || (draft.due && !localTime(draft.due).wYear))
+            throw runtime_error("memo draft");
+        *recovery = std::move(draft);
+    }
     return b;
 }
-bool writeBook(const Book &b) {
+bool writeBook(const Book &b, const Draft *draft = nullptr) {
     try {
         J j = {{"version", 1}, {"note", utf(b.note)}, {"top", b.top}, {"x", b.x},
                {"y", b.y},     {"tasks", J::array()}};
@@ -90,6 +111,11 @@ bool writeBook(const Book &b) {
                                   {"due", t.due},
                                   {"done", t.done},
                                   {"acknowledged", t.acknowledged}});
+        if (draft)
+            j["draft"] = {{"text", utf(draft->text)},
+                          {"task", draft->task},
+                          {"index", draft->index},
+                          {"due", draft->due}};
         fs::create_directories(home);
         auto tmp = home / L"memo.tmp";
         ofstream f(tmp, ios::binary);

@@ -1,3 +1,35 @@
+// Drive only the dialogs owned by the test windows on this UI thread.
+bool viewedWhileWriting = false;
+void CALLBACK answerMemoDialog(HWND, UINT, UINT_PTR timer, DWORD) {
+    HWND dialog = GetActiveWindow();
+    if (!dialog) return;
+    HWND owner = GetWindow(dialog, GW_OWNER);
+    if (owner == memo::alert && memo::textOf(dialog) == L"零语 Memo · 待办详情") {
+        KillTimer(nullptr, timer);
+        viewedWhileWriting = FindWindowExW(dialog, nullptr, L"Static", L"复查") != nullptr;
+        PostMessageW(dialog, WM_CLOSE, 0, 0);
+        return;
+    }
+    if (!GetDlgItem(dialog, IDYES)) return;
+    if (owner != memo::board && owner != memo::editor) return;
+    KillTimer(nullptr, timer);
+    if (owner == memo::board)
+        SendMessageW(memo::item(memo::Submit), BM_CLICK, 0, 0);
+    PostMessageW(dialog, WM_COMMAND, owner == memo::board ? IDYES : IDNO, 0);
+}
+
+bool spin(auto ready) {
+    for (int retry = 0; retry < 300; retry++) {
+        MSG msg{};
+        while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+        if (ready()) return true;
+        Sleep(10);
+    }
+    return false;
+}
 int checks(W args) {
     ofstream log("checks.log");
     int bad = 0;
@@ -345,32 +377,102 @@ int checks(W args) {
         try { readBook(); } catch (...) { rejected = true; }
         check(rejected && fs::file_size(home / L"memo.json") == 1, "Memo malformed file preserved");
         fs::remove(home / L"memo.json");
-        bool ready = createWindows();
+        bool ready = start();
         check(ready, "Memo creates native controls");
         if (ready) {
+            placeBar();
+            check(IsWindowVisible(bar) && !IsWindowVisible(board) && !IsWindowVisible(editor) && !IsWindowVisible(alert),
+                  "Memo unpinned startup leaves only the ball");
+            auto clickBall = [] {
+                expandBar(false);
+                LPARAM pos = MAKELPARAM(30, 30);
+                SendMessageW(bar, WM_LBUTTONDOWN, MK_LBUTTON, pos);
+                SendMessageW(bar, WM_LBUTTONUP, 0, pos);
+            };
+            clickBall();
+            clickBall();
+            SendMessageW(bar, WM_TIMER, ballClickTimer, 0);
+            check(IsWindowVisible(board) && !IsWindowVisible(editor), "Memo double click opens only the board");
+            SendMessageW(board, WM_CLOSE, 0, 0);
+            clickBall();
+            check(spin([] { return IsWindowVisible(editor); }) && !IsWindowVisible(board),
+                  "Memo single click opens only quick note");
+            SendMessageW(editor, WM_CLOSE, 0, 0);
             SendMessageW(item(Note), EM_REPLACESEL, TRUE, LPARAM(L"原便签"));
-            SendMessageW(board,WM_TIMER,saveTimer,0);
-            check(readBook().note == L"原便签", "Memo typing autosaves");
+            check(spin([] { return !dirty; }) && readBook().note == L"原便签", "Memo typing autosaves");
             SendMessageW(mainWin, WM_HOTKEY, 6, 0);
             check(IsWindowVisible(editor) && !taskMode && owns(item(Input)), "Memo Alt+N opens private quick note");
             SetWindowTextW(item(Input), L"会议记录");
             SendMessageW(item(Submit), BM_CLICK, 0, 0);
             check(readBook().note == L"原便签\r\n会议记录" && !IsWindowVisible(editor), "Memo quick append");
+            quickNote();
+            SetWindowTextW(item(Input), L"    code()\r\n");
+            SendMessageW(board, WM_QUERYENDSESSION, 0, ENDSESSION_LOGOFF);
+            {
+                optional<Draft> recovered;
+                auto savedBook = readBook(&recovered);
+                check(recovered && recovered->text == L"    code()\r\n" && !recovered->task &&
+                      savedBook.note == L"原便签\r\n会议记录", "Memo logoff checkpoints draft without submitting");
+                if (recovered) {
+                    ShowWindow(editor, SW_HIDE);
+                    compose(recovered->task, recovered->index, &*recovered);
+                }
+            }
+            SendMessageW(item(Submit), BM_CLICK, 0, 0);
+            check(readBook().note.ends_with(L"\r\n    code()\r\n"), "Memo quick note preserves indentation and newline");
+            optional<Draft> staleDraft;
+            readBook(&staleDraft);
+            check(!staleDraft, "Memo submitted recovery cannot duplicate on restart");
             SendMessageW(item(Add), BM_CLICK, 0, 0);
+            DateTime_SetSystemtime(item(Date), GDT_NONE, nullptr);
+            compose(true);
+            SYSTEMTIME pickedTime{};
+            check(DateTime_GetSystemtime(item(Date), &pickedTime) == GDT_NONE, "Memo retains time-only draft on reopen");
+            auto future = localTime(now + 3600);
+            DateTime_SetSystemtime(item(Date), GDT_VALID, &future);
             SetWindowTextW(item(Input), L"复查");
             SendMessageW(item(Submit), BM_CLICK, 0, 0);
             check(book.tasks.size() == 1 && book.tasks.front().due > now, "Memo creates timed task");
             if (!book.tasks.empty()) {
+                check(pendingCount() == 1 && !IsWindowVisible(alert), "Memo pending badge before deadline");
+                quickNote();
+                auto focus = GetFocus();
                 book.tasks.front().due = now-60;
-                SendMessageW(board, WM_TIMER, clockTimer, 0);
-                check(IsWindowVisible(alert) && ringing == 0, "Memo timer works with hidden board");
+                check(spin([] { return IsWindowVisible(alert) && ringing == 0; }), "Memo timer works with hidden board");
+                check((GetWindowLongW(alert, GWL_EXSTYLE) & WS_EX_TOPMOST) && focus == item(Input) &&
+                      GetFocus() == focus, "Memo topmost reminder leaves keyboard focus in quick note");
+                RECT ball{}, popup{}, overlap{};
+                GetWindowRect(bar, &ball);
+                GetWindowRect(alert, &popup);
+                check(!IntersectRect(&overlap, &ball, &popup), "Memo reminder avoids the floating ball");
+                SetWindowTextW(item(Input), L"还在写");
+                auto viewTimer = SetTimer(nullptr, 0, 30, answerMemoDialog);
+                SendMessageW(item(ViewTask), BM_CLICK, 0, 0);
+                KillTimer(nullptr, viewTimer);
+                check(viewedWhileWriting && textOf(item(Input)) == L"还在写" && !taskMode,
+                      "Memo reminder shows task without replacing active draft");
+                SetWindowTextW(item(Input), L"");
+                SendMessageW(editor, WM_CLOSE, 0, 0);
+                SendMessageW(item(ViewTask), BM_CLICK, 0, 0);
+                check(IsWindowVisible(editor) && editing == ringing && textOf(item(Input)) == L"复查",
+                      "Memo reminder opens the matching task");
+                SendMessageW(editor, WM_CLOSE, 0, 0);
                 SendMessageW(item(Later), BM_CLICK, 0, 0);
                 check(!IsWindowVisible(alert) && readBook().tasks.front().due >= now+600, "Memo snooze persists");
                 SendMessageW(item(Toggle), BM_CLICK, 0, 0);
-                check(readBook().tasks.front().done && book.nextDue(now+7200) < 0, "Memo completion stops alerts");
+                check(readBook().tasks.front().done && book.nextDue(now+7200) < 0 && pendingCount() == 0,
+                      "Memo completion clears badge and stops alerts");
                 SendMessageW(item(Toggle), BM_CLICK, 0, 0);
                 SendMessageW(item(Edit), BM_CLICK, 0, 0);
                 DateTime_SetSystemtime(item(Date), GDT_NONE, nullptr);
+                auto answer = SetTimer(nullptr, 0, 30, answerMemoDialog);
+                SendMessageW(editor, WM_CLOSE, 0, 0);
+                KillTimer(nullptr, answer);
+                check(IsWindowVisible(editor), "Memo cancel discard protects reminder-only edit");
+                if (!IsWindowVisible(editor)) {
+                    compose(true, 0);
+                    DateTime_SetSystemtime(item(Date), GDT_NONE, nullptr);
+                }
                 SetWindowTextW(item(Input), L"不需要提醒");
                 SendMessageW(item(Submit), BM_CLICK, 0, 0);
                 check(!readBook().tasks.front().due && !book.tasks.front().done &&
@@ -384,7 +486,22 @@ int checks(W args) {
                 SendMessageW(item(Finish), BM_CLICK, 0, 0);
                 check(!IsWindowVisible(alert) && readBook().nextDue(now+3600) == -1,
                       "Memo finishing last reminder clears queue across restart");
+                ShowWindow(board, SW_SHOW);
+                SendMessageW(item(List), LB_SETCURSEL, 0, 0);
+                compose(true);
+                SetWindowTextW(item(Input), L"新任务");
+                answer = SetTimer(nullptr, 0, 30, answerMemoDialog);
+                SendMessageW(item(Remove), BM_CLICK, 0, 0);
+                KillTimer(nullptr, answer);
+                auto after = readBook();
+                check(!after.tasks.empty() && after.tasks.front().title == L"新任务" &&
+                      none_of(after.tasks.begin(), after.tasks.end(), [](auto &t){ return t.title == L"不需要提醒"; }),
+                      "Memo delete targets original task after concurrent insert");
+                ShowWindow(board, SW_HIDE);
             }
+            KillTimer(board, clockTimer);
+            ShowWindow(bar, SW_HIDE);
+            book = {};
             fs::remove(home / L"memo.json");
         }
     }
@@ -602,11 +719,21 @@ int checks(W args) {
                   !auxiliary(CF_HDROP),
               "browser clipboard metadata");
         cfg = c;
+        auto clickBar = [](int x, int y) {
+            int d = GetDpiForWindow(bar);
+            LPARAM point = MAKELPARAM(MulDiv((leftWing ? 0 : ballSize()) + x, d, 96),
+                                      MulDiv(wingTop() + y, d, 96));
+            SendMessageW(bar, WM_LBUTTONDOWN, MK_LBUTTON, point);
+            SendMessageW(bar, WM_LBUTTONUP, 0, point);
+        };
         for (int i = 1; i < int(size(frameSizes)); ++i) {
             cfg.frame = i;
             placeBar();
             expandBar(true);
             int left = leftWing ? 0 : ballSize();
+            check(barAction(left+44, wingTop()+36) == QuickEntry && barAction(left+180, wingTop()+36) == NewTask &&
+                  barAction(left+303, wingTop()+36) == ShowBoard, "Memo first row on frame " + to_string(ballSize()));
+            clickBar(311, 14);
             check(barAction(left + 44, wingTop()+36) == 2 && barAction(left + 330, wingTop()+36) == 6 &&
                   barAction(leftWing ? wing+10 : 10, 12) == 1 && barAction(left+44, 2) == 0,
                   "album hit targets " + to_string(ballSize()));
@@ -617,6 +744,11 @@ int checks(W args) {
         check(!expanded && barAction(30, 30) == 1, "floating ball");
         expandBar(true);
         int origin = leftWing ? 0 : ballSize();
+        clickBar(180, 36);
+        check(!expanded && IsWindowVisible(memo::editor) && memo::taskMode, "Memo toolbar starts a new task");
+        SendMessageW(memo::editor, WM_CLOSE, 0, 0);
+        expandBar(true);
+        clickBar(311, 14);
         check(barAction(origin + 44, wingTop()+36) == 2 && barAction(origin + 190, wingTop()+36) == 4 &&
                   barAction(origin + 260, wingTop()+36) == 5 && barAction(origin + 330, wingTop()+36) == 6,
               "ball actions");
@@ -624,12 +756,10 @@ int checks(W args) {
                   !imageFormat(CF_HDROP),
               "screenshot formats");
         expandBar(false);
-        auto pressShot = []() {
+        auto pressShot = [&]() {
             expandBar(true);
-            int d = GetDpiForWindow(bar);
-            LPARAM point = MAKELPARAM(MulDiv(leftWing ? 190 : 250, d, 96), MulDiv(37, d, 96));
-            SendMessageW(bar, WM_LBUTTONDOWN, MK_LBUTTON, point);
-            SendMessageW(bar, WM_LBUTTONUP, 0, point);
+            clickBar(311, 14);
+            clickBar(190, 36);
         };
         pressShot();
         check(IsWindowVisible(overlay) && !IsWindowVisible(bar), "toolbar opens screenshot");
@@ -668,19 +798,6 @@ int checks(W args) {
         check(output == L"图像" && IsWindowVisible(card) && !IsWindowVisible(overlay) && IsWindowVisible(bar),
               "drag screenshot to translated card");
         closeCard();
-        auto spin = [](auto ready) {
-            for (int retry = 0; retry < 250; retry++) {
-                MSG msg{};
-                while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
-                    TranslateMessage(&msg);
-                    DispatchMessageW(&msg);
-                }
-                if (ready())
-                    return true;
-                Sleep(10);
-            }
-            return false;
-        };
         auto toggle = []() {
             auto click = MAKELPARAM(cardWidth - int(70 * scale), cardHeight - int(25 * scale));
             SendMessageW(card, WM_LBUTTONDOWN, MK_LBUTTON, click);

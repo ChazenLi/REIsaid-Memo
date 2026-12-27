@@ -45,8 +45,10 @@ void preview() {
             g.logo(4, 4, 112);
         });
     });
+    translationTools = true;
     capture(barW * 2, barH * 2, "toolbar.png",
             [](HDC dc) { glassDC(dc, {0, 0, barW * 2, barH * 2}, 192, [](Glass &g) { paintBar(g); }); });
+    translationTools = false;
     int frameWidth = 12;
     for (auto s : frameSizes) frameWidth += s + 12;
     int frameHeight = frameSizes[size(frameSizes) - 1] + 24;
@@ -172,5 +174,13 @@ void preview() {
         snapshot(editor, "quick-note.png");
         ringing = 0;
         snapshot(alert, "reminder.png");
+        cfg.automatic = false;
+        cfg.frame = 0;
+        detail.clear();
+        state = State::Ready;
+        capture(barW * 2, barH * 2, "memo-ball.png", [](HDC dc) {
+            glassDC(dc, {0, 0, barW * 2, barH * 2}, 192,
+                    [](Glass &g) { paintBar(g, 0, true, true, L"", false); });
+        });
     }
 }

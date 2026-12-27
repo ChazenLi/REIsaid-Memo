@@ -19,7 +19,8 @@ enum Id {
     Submit,
     Later,
     Finish,
-    Ack
+    Ack,
+    ViewTask
 };
 constexpr int width = 376, boardHeight = 486, composeHeight = 232, alertHeight = 154;
 constexpr unsigned background = 0xeff5fe, ink = 0x14315c, muted = 0x506987;
@@ -28,6 +29,8 @@ HWND board{}, editor{}, alert{};
 Book book;
 bool failed = false, dirty = false, changing = false, taskMode = false;
 int editing = -1, ringing = -1;
+time_t initialDue = 0;
+bool checkpointed = false;
 HFONT typeface[3]{};
 
 bool owns(HWND h) {
@@ -44,6 +47,9 @@ W textOf(HWND h) {
 }
 int selection() {
     return int(SendMessageW(item(List), LB_GETCURSEL, 0, 0));
+}
+int pendingCount() {
+    return int(count_if(book.tasks.begin(), book.tasks.end(), [](const Task &t) { return !t.done; }));
 }
 int height(HWND h) {
     return h == board ? boardHeight : h == editor ? composeHeight : alertHeight;
@@ -80,9 +86,10 @@ void layout(HWND h) {
         move(Date, 74, 156, 286, 28);
         move(Submit, 246, 190, 114, 32);
     } else {
-        move(Later, 16, 108, 146, 32);
-        move(Ack, 170, 108, 90, 32);
-        move(Finish, 268, 108, 92, 32);
+        move(Later, 16, 108, 118, 32);
+        move(ViewTask, 140, 108, 62, 32);
+        move(Ack, 208, 108, 74, 32);
+        move(Finish, 288, 108, 72, 32);
     }
     if (old)
         DeleteObject(old);
@@ -101,6 +108,17 @@ void position(HWND h, POINT p, bool center = false) {
         p = {(a.left + a.right - w) / 2, (a.top + a.bottom - b) / 2};
     if (h == alert || p.x == CW_USEDEFAULT)
         p = {a.right - w - scale(h, 20), h == alert ? a.bottom - b - scale(h, 20) : a.top + scale(h, 32)};
+    if (h == alert && IsWindowVisible(bar)) {
+        RECT ball{}, overlap{}, popup{p.x, p.y, p.x + w, p.y + b};
+        GetWindowRect(bar, &ball);
+        int gap = scale(h, 12);
+        if (IntersectRect(&overlap, &popup, &ball)) {
+            if (ball.top - gap - b >= a.top)
+                p.y = ball.top - gap - b;
+            else if (ball.left - gap - w >= a.left)
+                p.x = ball.left - gap - w;
+        }
+    }
     SetWindowPos(h, h != board || book.top ? HWND_TOPMOST : HWND_NOTOPMOST,
                  clamp(p.x, a.left, max(a.left, a.right - w)), clamp(p.y, a.top, max(a.top, a.bottom - b)), w,
                  b, SWP_NOACTIVATE);
@@ -160,6 +178,7 @@ void refresh(int index) {
     SendMessageW(list, LB_SETCURSEL, min(index, int(book.tasks.size()) - 1), 0);
     actions();
     InvalidateRect(board, nullptr, FALSE);
+    InvalidateRect(bar, nullptr, FALSE);
 }
 void checkDue() {
     if (ringing >= 0 || IsWindowVisible(overlay))
@@ -167,6 +186,7 @@ void checkDue() {
     ringing = book.nextDue(time(nullptr));
     if (ringing < 0)
         return;
+    InvalidateRect(bar, nullptr, FALSE);
     InvalidateRect(item(List), nullptr, FALSE);
     POINT p{};
     GetCursorPos(&p);
@@ -188,15 +208,38 @@ void setMode(bool task) {
     SetWindowTextW(item(Submit), task ? L"保存待办" : L"追加到便签");
     InvalidateRect(editor, nullptr, FALSE);
 }
-void compose(bool task, int index = -1) {
-    if (!IsWindowVisible(editor) || (editing < 0 && textOf(item(Input)).empty())) {
+time_t chosenTime() {
+    SYSTEMTIME d{};
+    auto result = DateTime_GetSystemtime(item(Date), &d);
+    if (result == GDT_NONE)
+        return 0;
+    return result == GDT_VALID ? minute(d) : -1;
+}
+void setTime(time_t due) {
+    auto d = localTime(due ? due : time(nullptr) + 1800);
+    DateTime_SetSystemtime(item(Date), GDT_VALID, &d);
+    if (!due)
+        DateTime_SetSystemtime(item(Date), GDT_NONE, nullptr);
+}
+bool hasDraft() {
+    if (!IsWindowVisible(editor))
+        return false;
+    return (taskMode && chosenTime() != initialDue) ||
+           textOf(item(Input)) != (editing < 0 ? W{} : book.tasks[editing].title);
+}
+void compose(bool task, int index = -1, const Draft *restore = nullptr) {
+    if (!IsWindowVisible(editor) || (editing < 0 && !hasDraft())) {
         editing = index;
-        auto due = index < 0 ? time(nullptr) + 1800 : book.tasks[index].due;
-        auto d = localTime(due ? due : time(nullptr) + 1800);
-        DateTime_SetSystemtime(item(Date), GDT_VALID, &d);
-        if (!due)
-            DateTime_SetSystemtime(item(Date), GDT_NONE, nullptr);
-        SetWindowTextW(item(Input), index < 0 ? L"" : book.tasks[index].title.c_str());
+        setTime(index < 0 ? time(nullptr) + 1800 : book.tasks[index].due);
+        initialDue = chosenTime();
+        if (restore && task) {
+            setTime(restore->due);
+            if (index < 0 && restore->text.empty())
+                initialDue = -1;
+        }
+        SetWindowTextW(item(Input), restore     ? restore->text.c_str()
+                                    : index < 0 ? L""
+                                                : book.tasks[index].title.c_str());
         setMode(task);
         POINT p{};
         GetCursorPos(&p);
@@ -210,13 +253,27 @@ void compose(bool task, int index = -1) {
 void quickNote() {
     compose(false);
 }
+// Save unsent text separately on logoff. Never create a real task from a draft.
+bool checkpoint() {
+    if (!hasDraft())
+        return flush();
+    Draft draft{textOf(item(Input)), taskMode, editing, taskMode ? chosenTime() : 0};
+    if (draft.due < 0 || !writeBook(book, &draft))
+        return false;
+    KillTimer(board, saveTimer);
+    failed = dirty = false;
+    checkpointed = true;
+    return true;
+}
 bool closeEditor() {
     if (!IsWindowVisible(editor))
         return true;
-    W original = editing < 0 ? W{} : book.tasks[editing].title;
-    if (textOf(item(Input)) != original &&
+    if (hasDraft() &&
         MessageBoxW(editor, L"放弃这次未保存的输入？", L"零语 Memo", MB_YESNO | MB_DEFBUTTON2) != IDYES)
         return false;
+    if (checkpointed && !commit(book, editor))
+        return false;
+    checkpointed = false;
     ShowWindow(editor, SW_HIDE);
     editing = -1;
     return true;
@@ -232,19 +289,18 @@ bool canExit() {
     return false;
 }
 void submit() {
-    W text = trim(textOf(item(Input)));
-    if (text.empty()) {
+    W text = textOf(item(Input));
+    if (trim(text).empty()) {
         SetFocus(item(Input));
         return;
     }
     Book next = book;
     int i = editing;
     if (taskMode) {
-        SYSTEMTIME d{};
-        auto result = DateTime_GetSystemtime(item(Date), &d);
-        time_t due = result == GDT_NONE ? 0 : minute(d);
+        text = trim(text);
+        time_t due = chosenTime();
         bool same = i >= 0 && due && due / 60 == next.tasks[i].due / 60;
-        if (result == DWORD(GDT_ERROR) || (due && !same && due <= time(nullptr))) {
+        if (due < 0 || (due && !same && due <= time(nullptr))) {
             MessageBoxW(editor, L"请选择未来的提醒时间，或取消日期前的勾选。", L"零语 Memo",
                         MB_ICONINFORMATION);
             return;
@@ -266,6 +322,7 @@ void submit() {
         next.append(text);
     if (!commit(std::move(next), editor))
         return;
+    checkpointed = false;
     ShowWindow(editor, SW_HIDE);
     editing = -1;
     if (taskMode)
@@ -287,9 +344,19 @@ void changeTask(int id) {
         SetForegroundWindow(editor);
         return;
     }
-    if (id == Remove &&
-        MessageBoxW(board, L"删除选中的待办？", L"零语 Memo", MB_YESNO | MB_DEFBUTTON2) != IDYES)
-        return;
+    if (id == Remove) {
+        auto target = book.tasks[i].id;
+        auto question = L"删除这条待办？\n\n" + book.tasks[i].title.substr(0, 100);
+        if (MessageBoxW(board, question.c_str(), L"零语 Memo", MB_YESNO | MB_DEFBUTTON2) != IDYES)
+            return;
+        // The independent editor may have inserted a row while the prompt was open.
+        auto it = find_if(book.tasks.begin(), book.tasks.end(), [target](auto &t) { return t.id == target; });
+        if (it == book.tasks.end())
+            return;
+        i = int(it - book.tasks.begin());
+        if (i == editing)
+            return;
+    }
     Book next = book;
     auto &t = next.tasks[i];
     if (id == Remove)
@@ -308,8 +375,9 @@ void changeTask(int id) {
     if (id == Remove && editing > i)
         --editing;
     if (id == Later && editing == i) {
-        auto d = localTime(book.tasks[i].due);
-        DateTime_SetSystemtime(item(Date), GDT_VALID, &d);
+        if (chosenTime() == initialDue)
+            setTime(book.tasks[i].due);
+        initialDue = book.tasks[i].due / 60 * 60;
     }
     updateTasks(i);
 }
@@ -333,8 +401,7 @@ void paint(HWND h, HDC dc) {
         g.text(title, 62, 15, 100, 18, paper, true);
         if (h == board) {
             g.box(16, 68, 344, 166, 10, 0xffffff, 1, 0xd0def1);
-            int pending = count_if(book.tasks.begin(), book.tasks.end(), [](auto &t) { return !t.done; });
-            g.text(L"待办  " + to_wstring(pending), 17, 255, 110, 16, ink, true);
+            g.text(L"待办  " + to_wstring(pendingCount()), 17, 255, 110, 16, ink, true);
             g.box(16, 294, 344, 138, 10, 0xffffff, 1, 0xd0def1);
             if (book.tasks.empty()) {
                 g.text(L"还没有待办", 16, 339, 344, 15, ink, true, true);
@@ -365,7 +432,7 @@ void paint(HWND h, HDC dc) {
 }
 void draw(const DRAWITEMSTRUCT &d) {
     auto h = GetParent(d.hwndItem);
-    if (d.CtlID == List && d.itemID == UINT(-1))
+    if (d.CtlID == List && d.itemID >= book.tasks.size())
         return;
     int n = SaveDC(d.hDC);
     SetViewportOrgEx(d.hDC, d.rcItem.left, d.rcItem.top, nullptr);
@@ -440,6 +507,18 @@ void command(int id, int event) {
     case Submit:
         submit();
         break;
+    case ViewTask:
+        if (ringing >= 0) {
+            if (IsWindowVisible(editor) && editing != ringing && (editing >= 0 || hasDraft())) {
+                W title = book.tasks[ringing].title;
+                MessageBoxW(alert, title.c_str(), L"零语 Memo · 待办详情", MB_OK);
+                break;
+            }
+            SendMessageW(item(List), LB_SETCURSEL, ringing, 0);
+            actions();
+            compose(true, ringing);
+        }
+        break;
     case Toggle:
     case Remove:
     case Later:
@@ -505,7 +584,11 @@ LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             checkDue();
         return 0;
     case WM_QUERYENDSESSION:
-        return flush();
+        return h != board || checkpoint();
+    case WM_ENDSESSION:
+        if (h == board && !w && checkpointed)
+            changed();
+        return 0;
     case WM_CLOSE:
         if (h == editor)
             closeEditor();
@@ -582,6 +665,7 @@ bool createWindows() {
     add(editor, Date, L"", DATETIMEPICK_CLASSW, DTS_SHOWNONE);
     add(editor, Submit, L"追加到便签");
     add(alert, Later, L"10 分钟后提醒");
+    add(alert, ViewTask, L"查看");
     add(alert, Ack, L"知道了");
     add(alert, Finish, L"完成");
     if (!ok)
@@ -598,8 +682,9 @@ bool createWindows() {
     return true;
 }
 bool start() {
+    optional<Draft> recovery;
     try {
-        book = readBook();
+        book = readBook(&recovery);
     } catch (...) {
         MessageBoxW(
             nullptr,
@@ -612,8 +697,12 @@ bool start() {
         return false;
     }
     position(board, {book.x, book.y});
-    ShowWindow(board, SW_SHOWNOACTIVATE);
-    checkDue();
+    if (book.top)
+        ShowWindow(board, SW_SHOWNOACTIVATE);
+    if (recovery) {
+        checkpointed = true;
+        compose(recovery->task, recovery->index, &*recovery);
+    }
     return true;
 }
 } // namespace memo

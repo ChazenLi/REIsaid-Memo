@@ -1,7 +1,7 @@
 #include "card.hpp"
 #include <set>
-#include "toolbar.hpp"
 #include "memo.hpp"
+#include "toolbar.hpp"
 #include <psapi.h>
 NOTIFYICONDATAW tray{};
 HHOOK hook;
@@ -905,6 +905,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR cmd, int) {
     reportState(State::Ready);
     DragAcceptFiles(bar, TRUE);
     placeBar();
+    memo::checkDue();
     restarted = RegisterWindowMessageW(L"TaskbarCreated");
     registerTray();
     schedulePortrait();
