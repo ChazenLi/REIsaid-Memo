@@ -1,0 +1,619 @@
+#pragma once
+#include "memo_store.hpp"
+#include <commctrl.h>
+
+namespace memo {
+enum Id {
+    Note = 200,
+    Pin,
+    Hide,
+    Quick,
+    Add,
+    List,
+    Toggle,
+    Edit,
+    Remove,
+    Input,
+    Mode,
+    Date,
+    Submit,
+    Later,
+    Finish,
+    Ack
+};
+constexpr int width = 376, boardHeight = 486, composeHeight = 232, alertHeight = 154;
+constexpr unsigned background = 0xeff5fe, ink = 0x14315c, muted = 0x506987;
+constexpr UINT_PTR saveTimer = 1, clockTimer = 2;
+HWND board{}, editor{}, alert{};
+Book book;
+bool failed = false, dirty = false, changing = false, taskMode = false;
+int editing = -1, ringing = -1;
+HFONT typeface[3]{};
+
+bool owns(HWND h) {
+    auto root = GetAncestor(h, GA_ROOT);
+    return root && (root == board || root == editor || root == alert);
+}
+HWND item(int id) {
+    return GetDlgItem(id >= Later ? alert : id >= Input ? editor : board, id);
+}
+W textOf(HWND h) {
+    W s(GetWindowTextLengthW(h) + 1, 0);
+    s.resize(GetWindowTextW(h, s.data(), int(s.size())));
+    return s;
+}
+int selection() {
+    return int(SendMessageW(item(List), LB_GETCURSEL, 0, 0));
+}
+int height(HWND h) {
+    return h == board ? boardHeight : h == editor ? composeHeight : alertHeight;
+}
+int scale(HWND h, int v) {
+    return MulDiv(v, GetDpiForWindow(h), 96);
+}
+
+void layout(HWND h) {
+    int slot = h == board ? 0 : h == editor ? 1 : 2;
+    HFONT old = typeface[slot];
+    auto font = typeface[slot] = CreateFontW(-scale(h, 15), 0, 0, 0, 400, 0, 0, 0, DEFAULT_CHARSET, 0, 0,
+                                             CLEARTYPE_QUALITY, 0, L"Microsoft YaHei UI");
+    auto move = [&](int id, int x, int y, int w, int b) {
+        auto c = GetDlgItem(h, id);
+        SendMessageW(c, WM_SETFONT, WPARAM(font), FALSE);
+        MoveWindow(c, scale(h, x), scale(h, y), scale(h, w), scale(h, b), TRUE);
+    };
+    if (h == board) {
+        move(Pin, 230, 13, 84, 30);
+        move(Hide, 322, 13, 38, 30);
+        move(Note, 26, 79, 324, 143);
+        move(Quick, 176, 250, 80, 32);
+        move(Add, 264, 250, 96, 32);
+        move(List, 22, 300, 332, 126);
+        SendMessageW(item(List), LB_SETITEMHEIGHT, 0, scale(h, 42));
+        move(Toggle, 16, 440, 136, 32);
+        move(Edit, 160, 440, 96, 32);
+        move(Remove, 264, 440, 96, 32);
+    } else if (h == editor) {
+        move(Mode, 230, 13, 84, 30);
+        move(Hide, 322, 13, 38, 30);
+        move(Input, 26, 79, 324, 59);
+        move(Date, 74, 156, 286, 28);
+        move(Submit, 246, 190, 114, 32);
+    } else {
+        move(Later, 16, 108, 146, 32);
+        move(Ack, 170, 108, 90, 32);
+        move(Finish, 268, 108, 92, 32);
+    }
+    if (old)
+        DeleteObject(old);
+    SetWindowRgn(
+        h, CreateRoundRectRgn(0, 0, scale(h, width) + 1, scale(h, height(h)) + 1, scale(h, 24), scale(h, 24)),
+        TRUE);
+    InvalidateRect(h, nullptr, FALSE);
+}
+void position(HWND h, POINT p, bool center = false) {
+    MONITORINFO mi{};
+    mi.cbSize = sizeof mi;
+    GetMonitorInfoW(MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST), &mi);
+    auto a = mi.rcWork;
+    int w = scale(h, width), b = scale(h, height(h));
+    if (center)
+        p = {(a.left + a.right - w) / 2, (a.top + a.bottom - b) / 2};
+    if (h == alert || p.x == CW_USEDEFAULT)
+        p = {a.right - w - scale(h, 20), h == alert ? a.bottom - b - scale(h, 20) : a.top + scale(h, 32)};
+    SetWindowPos(h, h != board || book.top ? HWND_TOPMOST : HWND_NOTOPMOST,
+                 clamp(p.x, a.left, max(a.left, a.right - w)), clamp(p.y, a.top, max(a.top, a.bottom - b)), w,
+                 b, SWP_NOACTIVATE);
+}
+bool flush() {
+    KillTimer(board, saveTimer);
+    if (!dirty)
+        return true;
+    if (!writeBook(book)) {
+        failed = true;
+        SetTimer(board, saveTimer, 5000, nullptr);
+        InvalidateRect(board, nullptr, FALSE);
+        return false;
+    }
+    failed = dirty = false;
+    InvalidateRect(board, nullptr, FALSE);
+    return true;
+}
+void changed() {
+    dirty = true;
+    InvalidateRect(board, nullptr, FALSE);
+    if (!SetTimer(board, saveTimer, 450, nullptr))
+        flush();
+}
+bool commit(Book candidate, HWND owner) {
+    if (!writeBook(candidate)) {
+        MessageBoxW(owner, L"保存失败，请检查磁盘空间和目录权限。内容仍保留在窗口里。", L"零语 Memo",
+                    MB_ICONERROR);
+        return false;
+    }
+    book = std::move(candidate);
+    failed = dirty = false;
+    KillTimer(board, saveTimer);
+    InvalidateRect(board, nullptr, FALSE);
+    return true;
+}
+void showBoard() {
+    RECT r{};
+    GetWindowRect(board, &r);
+    position(board, {r.left, r.top});
+    ShowWindow(board, SW_SHOW);
+    SetForegroundWindow(board);
+    SetFocus(item(Note));
+}
+void actions() {
+    int i = selection();
+    for (auto id : {Toggle, Edit, Remove})
+        EnableWindow(item(id), i >= 0);
+    SetWindowTextW(item(Toggle), i >= 0 && book.tasks[i].done ? L"重新打开" : L"标为完成");
+}
+void refresh(int index) {
+    HWND list = item(List);
+    ShowWindow(list, book.tasks.empty() ? SW_HIDE : SW_SHOWNA);
+    SendMessageW(list, LB_RESETCONTENT, 0, 0);
+    for (auto &task : book.tasks)
+        SendMessageW(list, LB_ADDSTRING, 0, LPARAM(task.title.c_str()));
+    SendMessageW(list, LB_SETCURSEL, min(index, int(book.tasks.size()) - 1), 0);
+    actions();
+    InvalidateRect(board, nullptr, FALSE);
+}
+void checkDue() {
+    if (ringing >= 0 || IsWindowVisible(overlay))
+        return;
+    ringing = book.nextDue(time(nullptr));
+    if (ringing < 0)
+        return;
+    InvalidateRect(item(List), nullptr, FALSE);
+    POINT p{};
+    GetCursorPos(&p);
+    position(alert, p);
+    InvalidateRect(alert, nullptr, FALSE);
+    ShowWindow(alert, SW_SHOWNOACTIVATE);
+}
+void updateTasks(int index) {
+    ShowWindow(alert, SW_HIDE);
+    ringing = -1;
+    refresh(index);
+    checkDue();
+}
+void setMode(bool task) {
+    taskMode = task;
+    ShowWindow(item(Date), task ? SW_SHOWNA : SW_HIDE);
+    ShowWindow(item(Mode), editing >= 0 ? SW_HIDE : SW_SHOWNA);
+    SetWindowTextW(item(Mode), task ? L"改为速记" : L"改为待办");
+    SetWindowTextW(item(Submit), task ? L"保存待办" : L"追加到便签");
+    InvalidateRect(editor, nullptr, FALSE);
+}
+void compose(bool task, int index = -1) {
+    if (!IsWindowVisible(editor) || (editing < 0 && textOf(item(Input)).empty())) {
+        editing = index;
+        auto due = index < 0 ? time(nullptr) + 1800 : book.tasks[index].due;
+        auto d = localTime(due ? due : time(nullptr) + 1800);
+        DateTime_SetSystemtime(item(Date), GDT_VALID, &d);
+        if (!due)
+            DateTime_SetSystemtime(item(Date), GDT_NONE, nullptr);
+        SetWindowTextW(item(Input), index < 0 ? L"" : book.tasks[index].title.c_str());
+        setMode(task);
+        POINT p{};
+        GetCursorPos(&p);
+        position(editor, p, true);
+        ShowWindow(editor, SW_SHOW);
+    }
+    SetForegroundWindow(editor);
+    SetFocus(item(Input));
+    SendMessageW(item(Input), EM_SETSEL, -1, -1);
+}
+void quickNote() {
+    compose(false);
+}
+bool closeEditor() {
+    if (!IsWindowVisible(editor))
+        return true;
+    W original = editing < 0 ? W{} : book.tasks[editing].title;
+    if (textOf(item(Input)) != original &&
+        MessageBoxW(editor, L"放弃这次未保存的输入？", L"零语 Memo", MB_YESNO | MB_DEFBUTTON2) != IDYES)
+        return false;
+    ShowWindow(editor, SW_HIDE);
+    editing = -1;
+    return true;
+}
+bool canExit() {
+    if (!closeEditor())
+        return false;
+    if (flush())
+        return true;
+    showBoard();
+    MessageBoxW(board, L"便签尚未保存，已取消退出。请检查磁盘空间或复制内容备份。", L"零语 Memo",
+                MB_ICONERROR);
+    return false;
+}
+void submit() {
+    W text = trim(textOf(item(Input)));
+    if (text.empty()) {
+        SetFocus(item(Input));
+        return;
+    }
+    Book next = book;
+    int i = editing;
+    if (taskMode) {
+        SYSTEMTIME d{};
+        auto result = DateTime_GetSystemtime(item(Date), &d);
+        time_t due = result == GDT_NONE ? 0 : minute(d);
+        bool same = i >= 0 && due && due / 60 == next.tasks[i].due / 60;
+        if (result == DWORD(GDT_ERROR) || (due && !same && due <= time(nullptr))) {
+            MessageBoxW(editor, L"请选择未来的提醒时间，或取消日期前的勾选。", L"零语 Memo",
+                        MB_ICONINFORMATION);
+            return;
+        }
+        if (i < 0) {
+            next.tasks.insert(next.tasks.begin(), Task{text, due});
+            i = 0;
+        } else {
+            auto &t = next.tasks[i];
+            t.title = text;
+            if (!same) {
+                t.due = due;
+                t.acknowledged = false;
+                if (due)
+                    t.done = false;
+            }
+        }
+    } else
+        next.append(text);
+    if (!commit(std::move(next), editor))
+        return;
+    ShowWindow(editor, SW_HIDE);
+    editing = -1;
+    if (taskMode)
+        updateTasks(i);
+    else {
+        changing = true;
+        SetWindowTextW(item(Note), book.note.c_str());
+        changing = false;
+        SendMessageW(item(Note), EM_SETSEL, book.note.size(), book.note.size());
+        SendMessageW(item(Note), EM_SCROLLCARET, 0, 0);
+    }
+}
+void changeTask(int id) {
+    bool reminder = id == Ack || id == Finish || id == Later;
+    int i = reminder ? ringing : selection();
+    if (i < 0)
+        return;
+    if (i == editing && !reminder) {
+        SetForegroundWindow(editor);
+        return;
+    }
+    if (id == Remove &&
+        MessageBoxW(board, L"删除选中的待办？", L"零语 Memo", MB_YESNO | MB_DEFBUTTON2) != IDYES)
+        return;
+    Book next = book;
+    auto &t = next.tasks[i];
+    if (id == Remove)
+        next.tasks.erase(next.tasks.begin() + i);
+    else if (id == Later)
+        t.due = time(nullptr) + 600;
+    else if (id == Ack)
+        t.acknowledged = true;
+    else {
+        t.done = !t.done;
+        if (t.due <= time(nullptr))
+            t.acknowledged = true;
+    }
+    if (!commit(std::move(next), reminder ? alert : board))
+        return;
+    if (id == Remove && editing > i)
+        --editing;
+    if (id == Later && editing == i) {
+        auto d = localTime(book.tasks[i].due);
+        DateTime_SetSystemtime(item(Date), GDT_VALID, &d);
+    }
+    updateTasks(i);
+}
+
+void paint(HWND h, HDC dc) {
+    RECT r{};
+    GetClientRect(h, &r);
+    glassDC(dc, r, GetDpiForWindow(h), [&](Glass &g) {
+        g.d->Clear(ColorF(background));
+        g.box(0, 0, width, 56, 0, navy);
+        if (h != board || !dirty)
+            g.rail(151, 22, h == alert ? 44 : 60);
+        else
+            g.text(failed ? L"保存失败" : L"保存中", 153, 19, 75, 13, failed ? 0xff9988 : ice, true);
+        g.logo(14, 9, 38);
+        W title = h == board     ? L"桌面便签"
+                  : h == alert   ? L"到点提醒"
+                  : editing >= 0 ? L"编辑待办"
+                  : taskMode     ? L"新建待办"
+                                 : L"悬浮速记";
+        g.text(title, 62, 15, 100, 18, paper, true);
+        if (h == board) {
+            g.box(16, 68, 344, 166, 10, 0xffffff, 1, 0xd0def1);
+            int pending = count_if(book.tasks.begin(), book.tasks.end(), [](auto &t) { return !t.done; });
+            g.text(L"待办  " + to_wstring(pending), 17, 255, 110, 16, ink, true);
+            g.box(16, 294, 344, 138, 10, 0xffffff, 1, 0xd0def1);
+            if (book.tasks.empty()) {
+                g.text(L"还没有待办", 16, 339, 344, 15, ink, true, true);
+                g.text(L"点「＋ 待办」添加事项和提醒时间", 16, 366, 344, 13, muted, false, true);
+            }
+        } else if (h == editor) {
+            g.box(16, 68, 344, 81, 10, 0xffffff, 1, 0xd0def1);
+            if (taskMode)
+                g.text(L"提醒", 18, 160, 54, 14, ink, true);
+            else
+                g.text(L"记录会另起一行，保留原有内容", 18, 161, 330, 13, muted);
+            g.text(L"Ctrl + Enter 保存   ·   Esc 取消", 18, 196, 222, 13, muted);
+        } else if (ringing >= 0) {
+            auto &t = book.tasks[ringing];
+            g.text(stamp(t.due), 216, 19, 154, 13, ice);
+        }
+    });
+    if (h == alert && ringing >= 0) {
+        int saved = SaveDC(dc);
+        SelectObject(dc, typeface[2]);
+        SetBkMode(dc, TRANSPARENT);
+        SetTextColor(dc, RGB(20, 49, 92));
+        RECT area{scale(h, 17), scale(h, 62), scale(h, 359), scale(h, 106)};
+        DrawTextW(dc, book.tasks[ringing].title.c_str(), -1, &area,
+                  DT_NOPREFIX | DT_WORDBREAK | DT_EDITCONTROL | DT_END_ELLIPSIS);
+        RestoreDC(dc, saved);
+    }
+}
+void draw(const DRAWITEMSTRUCT &d) {
+    auto h = GetParent(d.hwndItem);
+    if (d.CtlID == List && d.itemID == UINT(-1))
+        return;
+    int n = SaveDC(d.hDC);
+    SetViewportOrgEx(d.hDC, d.rcItem.left, d.rcItem.top, nullptr);
+    RECT r{0, 0, d.rcItem.right - d.rcItem.left, d.rcItem.bottom - d.rcItem.top};
+    glassDC(d.hDC, r, GetDpiForWindow(h), [&](Glass &g) {
+        float w = r.right * 96.f / GetDpiForWindow(h), b = r.bottom * 96.f / GetDpiForWindow(h);
+        if (d.CtlID == List) {
+            const auto &t = book.tasks[d.itemID];
+            bool late = !t.done && t.due && t.due <= time(nullptr);
+            g.d->Clear(ColorF((d.itemState & ODS_SELECTED) ? 0xe1eeff : 0xffffff));
+            g.dot(12, 20, 4, 4, t.done ? 0x26977f : late ? 0xd44243 : 0x2266ce);
+            W line = t.title;
+            replace_if(line.begin(), line.end(), [](wchar_t c) { return c == L'\r' || c == L'\n'; }, L' ');
+            g.text(line, 26, 1, w - 32, 14, t.done ? muted : ink, true);
+            W status = t.done   ? L"已完成"
+                       : !t.due ? L"无提醒"
+                                : (late ? L"已到期   " : L"提醒   ") + stamp(t.due);
+            g.text(status, 26, 21, w - 32, 12, late ? 0xb9323e : muted);
+            return;
+        }
+        bool header = d.CtlID == Pin || d.CtlID == Hide || d.CtlID == Mode;
+        bool primary = d.CtlID == Add || d.CtlID == Submit || d.CtlID == Finish;
+        bool disabled = d.itemState & ODS_DISABLED;
+        bool on = d.CtlID == Pin && book.top;
+        g.d->Clear(ColorF(header ? navy : background));
+        unsigned fill = on ? ice : header ? surface : primary ? blue : 0xdbe9fb;
+        unsigned fg = disabled            ? 0x8499b5
+                      : on                ? navy
+                      : header || primary ? paper
+                      : d.CtlID == Remove ? 0xae3745
+                                          : ink;
+        g.box(1, 1, w - 2, b - 2, 7, d.itemState & ODS_SELECTED ? 0x78aae2 : fill, 1,
+              d.itemState & ODS_FOCUS ? 0x60aaff : 0);
+        g.text(textOf(d.hwndItem), 0, (b - 20) / 2, w, 14, fg, true, true);
+    });
+    RestoreDC(d.hDC, n);
+}
+void command(int id, int event) {
+    switch (id) {
+    case Note:
+        if (!changing && event == EN_CHANGE) {
+            book.note = textOf(item(Note));
+            changed();
+        }
+        break;
+    case List:
+        if (event == LBN_SELCHANGE)
+            actions();
+        if (event == LBN_DBLCLK && selection() >= 0)
+            compose(true, selection());
+        break;
+    case Pin:
+        book.top = !book.top;
+        SetWindowPos(board, book.top ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
+        SetWindowTextW(item(Pin), book.top ? L"取消置顶" : L"置顶");
+        changed();
+        break;
+    case Quick:
+        quickNote();
+        break;
+    case Add:
+        compose(true);
+        break;
+    case Edit:
+        if (selection() >= 0)
+            compose(true, selection());
+        break;
+    case Mode:
+        setMode(!taskMode);
+        SetFocus(item(Input));
+        break;
+    case Submit:
+        submit();
+        break;
+    case Toggle:
+    case Remove:
+    case Later:
+    case Ack:
+    case Finish:
+        changeTask(id);
+        break;
+    }
+}
+LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
+    switch (m) {
+    case WM_ERASEBKGND:
+        return 1;
+    case WM_PAINT: {
+        PAINTSTRUCT ps{};
+        paint(h, BeginPaint(h, &ps));
+        EndPaint(h, &ps);
+        return 0;
+    }
+    case WM_PRINTCLIENT:
+        paint(h, HDC(w));
+        return 0;
+    case WM_CTLCOLORLISTBOX:
+    case WM_CTLCOLOREDIT:
+        SetTextColor(HDC(w), RGB(20, 49, 92));
+        SetBkColor(HDC(w), RGB(255, 255, 255));
+        return LRESULT(GetStockObject(WHITE_BRUSH));
+    case WM_DRAWITEM:
+        draw(*(DRAWITEMSTRUCT *)l);
+        return TRUE;
+    case WM_COMMAND:
+        if (LOWORD(w) == Hide || LOWORD(w) == IDCANCEL)
+            SendMessageW(h, WM_CLOSE, 0, 0);
+        else
+            command(LOWORD(w), HIWORD(w));
+        return 0;
+    case WM_NCHITTEST: {
+        POINT p{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
+        ScreenToClient(h, &p);
+        if (p.y < scale(h, 56) && ChildWindowFromPoint(h, p) == h)
+            return HTCAPTION;
+        break;
+    }
+    case WM_DPICHANGED: {
+        auto r = (RECT *)l;
+        layout(h);
+        position(h, {r->left, r->top});
+        return 0;
+    }
+    case WM_EXITSIZEMOVE:
+        if (h == board) {
+            RECT r{};
+            GetWindowRect(h, &r);
+            book.x = r.left;
+            book.y = r.top;
+            changed();
+        }
+        return 0;
+    case WM_TIMER:
+        if (w == saveTimer)
+            flush();
+        if (w == clockTimer)
+            checkDue();
+        return 0;
+    case WM_QUERYENDSESSION:
+        return flush();
+    case WM_CLOSE:
+        if (h == editor)
+            closeEditor();
+        else if (h == alert)
+            changeTask(Ack);
+        else if (flush())
+            ShowWindow(board, SW_HIDE);
+        return 0;
+    }
+    return DefWindowProcW(h, m, w, l);
+}
+bool key(MSG &msg) {
+    if (!owns(msg.hwnd) || msg.message != WM_KEYDOWN)
+        return false;
+    auto root = GetAncestor(msg.hwnd, GA_ROOT);
+    bool ctrl = GetKeyState(VK_CONTROL) < 0;
+    if (ctrl && msg.wParam == 'A' && (msg.hwnd == item(Note) || msg.hwnd == item(Input)))
+        SendMessageW(msg.hwnd, EM_SETSEL, 0, -1);
+    else if (ctrl && msg.wParam == VK_RETURN && root == editor)
+        submit();
+    else if (msg.wParam == VK_ESCAPE && !DateTime_GetMonthCal(item(Date)))
+        SendMessageW(root, WM_CLOSE, 0, 0);
+    else if (msg.wParam == VK_TAB)
+        return IsDialogMessageW(root, &msg);
+    else if (msg.hwnd == item(List) && msg.wParam == VK_SPACE)
+        changeTask(Toggle);
+    else if (msg.hwnd == item(List) && msg.wParam == VK_RETURN && selection() >= 0)
+        compose(true, selection());
+    else
+        return false;
+    return true;
+}
+bool createWindows() {
+    INITCOMMONCONTROLSEX init{sizeof init, ICC_DATE_CLASSES};
+    if (!InitCommonControlsEx(&init))
+        return false;
+    WNDCLASSW wc{};
+    wc.hInstance = GetModuleHandleW(nullptr);
+    wc.lpszClassName = L"REIsaid.Memo";
+    wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    wc.lpfnWndProc = proc;
+    if (!RegisterClassW(&wc))
+        return false;
+    auto make = [&](const wchar_t *name) {
+        return CreateWindowExW(WS_EX_TOOLWINDOW, wc.lpszClassName, name, WS_POPUP | WS_CLIPCHILDREN, 0, 0, 1,
+                               1, nullptr, nullptr, wc.hInstance, nullptr);
+    };
+    board = make(L"零语 Memo · 桌面便签");
+    editor = make(L"零语 Memo · 速记与待办");
+    alert = make(L"零语 Memo · 到点提醒");
+    if (!board || !editor || !alert)
+        return false;
+    bool ok = true;
+    auto add = [&](HWND h, int id, const wchar_t *title, const wchar_t *cls = L"BUTTON",
+                   DWORD style = BS_OWNERDRAW) {
+        if (!CreateWindowExW(0, cls, title, WS_CHILD | WS_VISIBLE | WS_TABSTOP | style, 0, 0, 1, 1, h,
+                             HMENU(INT_PTR(id)), wc.hInstance, nullptr))
+            ok = false;
+    };
+    DWORD multi = ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN | WS_VSCROLL;
+    add(board, Note, L"", L"EDIT", multi);
+    add(board, Pin, book.top ? L"取消置顶" : L"置顶");
+    add(board, Hide, L"×");
+    add(board, Quick, L"速记");
+    add(board, Add, L"＋ 待办");
+    add(board, List, L"", L"LISTBOX",
+        LBS_NOTIFY | LBS_OWNERDRAWFIXED | LBS_HASSTRINGS | LBS_NOINTEGRALHEIGHT | WS_VSCROLL);
+    add(board, Toggle, L"标为完成");
+    add(board, Edit, L"编辑");
+    add(board, Remove, L"删除");
+    add(editor, Input, L"", L"EDIT", multi);
+    add(editor, Mode, L"改为待办");
+    add(editor, Hide, L"×");
+    add(editor, Date, L"", DATETIMEPICK_CLASSW, DTS_SHOWNONE);
+    add(editor, Submit, L"追加到便签");
+    add(alert, Later, L"10 分钟后提醒");
+    add(alert, Ack, L"知道了");
+    add(alert, Finish, L"完成");
+    if (!ok)
+        return false;
+    SendMessageW(item(Note), EM_SETLIMITTEXT, 0, 0);
+    SendMessageW(item(Input), EM_SETLIMITTEXT, 0, 0);
+    DateTime_SetFormat(item(Date), L"yyyy-MM-dd   HH:mm");
+    changing = true;
+    SetWindowTextW(item(Note), book.note.c_str());
+    changing = false;
+    for (auto h : {board, editor, alert})
+        layout(h);
+    refresh(0);
+    return true;
+}
+bool start() {
+    try {
+        book = readBook();
+    } catch (...) {
+        MessageBoxW(
+            nullptr,
+            (L"便签读取失败，已保留原文件。请检查或备份后修复：\n" + (home / L"memo.json").wstring()).c_str(),
+            L"零语 Memo", MB_ICONERROR);
+        return false;
+    }
+    if (!createWindows() || !SetTimer(board, clockTimer, 2000, nullptr)) {
+        MessageBoxW(nullptr, L"无法创建便签或启动提醒。", L"零语 Memo", MB_ICONERROR);
+        return false;
+    }
+    position(board, {book.x, book.y});
+    ShowWindow(board, SW_SHOWNOACTIVATE);
+    checkDue();
+    return true;
+}
+} // namespace memo

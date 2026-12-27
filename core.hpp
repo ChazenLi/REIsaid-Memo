@@ -173,8 +173,10 @@ void save(const Config &c) {
 Config readConfig() {
     ifstream f(home / L"settings.json", ios::binary);
     Config c;
-    if (!f)
+    if (!f) {
+        c.automatic = false;
         return c;
+    }
     J j = J::parse(f);
     c.automatic = j.value("automatic", true);
     c.motion = j.value("motion", true);

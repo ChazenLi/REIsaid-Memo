@@ -311,6 +311,83 @@ int checks(W args) {
               "native save dialog export options");
     }
     fs::remove(home / L"settings.json");
+    {
+        using namespace memo;
+        check(!readConfig().automatic && readBook().tasks.empty(), "Memo starts offline with no tasks");
+        auto now = time(nullptr);
+        auto date = localTime(now);
+        check(minute(date) == now - now%60, "Memo local date and time");
+        date.wMonth = 13;
+        check(minute(date) == -1, "Memo rejects invalid date");
+        Book sample;
+        sample.note = L"第一行\r\nSecond line";
+        sample.append(L"记录 📝");
+        sample.x = -350;
+        sample.y = 200;
+        sample.top = true;
+        sample.tasks = {{L"未来", now+3600}, {L"已完成", now-600, true}, {L"已读", now-500, false, true},
+                        {L"无提醒"}, {L"到点", now}, {L"过期", now-60}};
+        check(writeBook(sample), "Memo save");
+        auto saved = readBook();
+        check(saved.note == L"第一行\r\nSecond line\r\n记录 📝" && saved.top && saved.x == -350 &&
+              saved.y == 200 && saved.tasks.size() == 6, "Memo multiline Unicode and position round trip");
+        check(saved.nextDue(now) == 5, "Memo restart finds oldest overdue task");
+        saved.tasks[5].acknowledged = true;
+        check(saved.nextDue(now) == 4, "Memo handles simultaneous reminders");
+        saved.tasks[4].done = true;
+        check(saved.nextDue(now) == -1 && saved.nextDue(now+3600) == 0,
+              "Memo skips completed, acknowledged and unscheduled tasks");
+        fs::create_directory(home / L"memo.tmp");
+        check(!writeBook(Book{}) && readBook().note == saved.note, "Memo failed save preserves previous data");
+        fs::remove(home / L"memo.tmp");
+        ofstream(home / L"memo.json") << "{";
+        bool rejected = false;
+        try { readBook(); } catch (...) { rejected = true; }
+        check(rejected && fs::file_size(home / L"memo.json") == 1, "Memo malformed file preserved");
+        fs::remove(home / L"memo.json");
+        bool ready = createWindows();
+        check(ready, "Memo creates native controls");
+        if (ready) {
+            SendMessageW(item(Note), EM_REPLACESEL, TRUE, LPARAM(L"原便签"));
+            SendMessageW(board,WM_TIMER,saveTimer,0);
+            check(readBook().note == L"原便签", "Memo typing autosaves");
+            SendMessageW(mainWin, WM_HOTKEY, 6, 0);
+            check(IsWindowVisible(editor) && !taskMode && owns(item(Input)), "Memo Alt+N opens private quick note");
+            SetWindowTextW(item(Input), L"会议记录");
+            SendMessageW(item(Submit), BM_CLICK, 0, 0);
+            check(readBook().note == L"原便签\r\n会议记录" && !IsWindowVisible(editor), "Memo quick append");
+            SendMessageW(item(Add), BM_CLICK, 0, 0);
+            SetWindowTextW(item(Input), L"复查");
+            SendMessageW(item(Submit), BM_CLICK, 0, 0);
+            check(book.tasks.size() == 1 && book.tasks.front().due > now, "Memo creates timed task");
+            if (!book.tasks.empty()) {
+                book.tasks.front().due = now-60;
+                SendMessageW(board, WM_TIMER, clockTimer, 0);
+                check(IsWindowVisible(alert) && ringing == 0, "Memo timer works with hidden board");
+                SendMessageW(item(Later), BM_CLICK, 0, 0);
+                check(!IsWindowVisible(alert) && readBook().tasks.front().due >= now+600, "Memo snooze persists");
+                SendMessageW(item(Toggle), BM_CLICK, 0, 0);
+                check(readBook().tasks.front().done && book.nextDue(now+7200) < 0, "Memo completion stops alerts");
+                SendMessageW(item(Toggle), BM_CLICK, 0, 0);
+                SendMessageW(item(Edit), BM_CLICK, 0, 0);
+                DateTime_SetSystemtime(item(Date), GDT_NONE, nullptr);
+                SetWindowTextW(item(Input), L"不需要提醒");
+                SendMessageW(item(Submit), BM_CLICK, 0, 0);
+                check(!readBook().tasks.front().due && !book.tasks.front().done &&
+                      book.tasks.front().title == L"不需要提醒", "Memo edit can clear an alarm");
+                book.tasks.push_back({L"甲", now-120});
+                book.tasks.push_back({L"乙", now-60});
+                updateTasks(0);
+                SendMessageW(item(Ack), BM_CLICK, 0, 0);
+                check(ringing == 2 && book.tasks[1].acknowledged && !book.tasks[1].done,
+                      "Memo acknowledging advances queue without completing");
+                SendMessageW(item(Finish), BM_CLICK, 0, 0);
+                check(!IsWindowVisible(alert) && readBook().nextDue(now+3600) == -1,
+                      "Memo finishing last reminder clears queue across restart");
+            }
+            fs::remove(home / L"memo.json");
+        }
+    }
     fs::remove(home);
     check(language(L"Transformer encoder") == Foreign, "English");
     check(language(L"本研究采用 Transformer encoder") == Chinese, "mixed");

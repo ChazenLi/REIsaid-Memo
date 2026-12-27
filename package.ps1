@@ -1,9 +1,10 @@
 ﻿param([string]$BuildDir='build')
 $ErrorActionPreference='Stop'
 Set-Location $PSScriptRoot
-$release='dist\REIsaid-0.16-win64'
+$release='dist\REIsaid-Memo-win64'
 New-Item -ItemType Directory -Path $release -Force|Out-Null
 $files = @("$BuildDir\REIsaid.exe",'README.md','样本标准差.md','JSON-LICENSE.txt','LLVM-LICENSE.txt','TESTS.md','BUG-REVIEW.md','SOURCES.md','tray.png','frames.png','portraits.png','rei.png','toolbar.png','halo.gif','card.png','formula.png','equations.png','analysis.png','example.png','waiting.png','notice.png','settings.png')
+$files += @('memo.png','quick-note.png')
 foreach($file in $files){
  Copy-Item -LiteralPath $file -Destination $release
 }

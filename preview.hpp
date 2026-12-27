@@ -154,4 +154,23 @@ void preview() {
 \[f(x)=\begin{cases}x^2 & x\geq 0\\-x & x<0\end{cases}\qquad A=\begin{pmatrix}1 & 2 \\ 3 & 4\end{pmatrix}\]
 行内分式 \(\frac{a}{b}\) 和希腊字母 \(\alpha+\beta\) 与正文混排。)";
     previewCard("equations.png");
+    {
+        using namespace memo;
+        book.note = L"周一 · 组会准备\r\n\r\n把图 2 的两组结果放在同一页。\r\n讨论前先确认原始数据的单位。";
+        book.tasks = {{L"整理组会提纲", time(nullptr)+3600}, {L"补充图注的出处"}, {L"预约会议室", 0, true}};
+        if (!createWindows()) return;
+        auto snapshot = [&](HWND h, const char *file) {
+            int w = memo::scale(h, memo::width), b = memo::scale(h, memo::height(h));
+            SetWindowPos(h, HWND_BOTTOM, -30000, -30000, w, b, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            UpdateWindow(h);
+            capture(w, b, file, [h](HDC dc) { PrintWindow(h, dc, PW_CLIENTONLY); });
+            ShowWindow(h, SW_HIDE);
+        };
+        snapshot(board, "memo.png");
+        setMode(false);
+        SetWindowTextW(item(Input), L"会前把修改稿发给大家");
+        snapshot(editor, "quick-note.png");
+        ringing = 0;
+        snapshot(alert, "reminder.png");
+    }
 }

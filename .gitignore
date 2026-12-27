@@ -9,6 +9,8 @@ dist/
 
 # Local configuration, credentials and generated files
 settings.json
+memo.json
+memo.tmp
 .env
 .env.*
 *.key

@@ -1,6 +1,7 @@
 #include "card.hpp"
 #include <set>
 #include "toolbar.hpp"
+#include "memo.hpp"
 #include <psapi.h>
 NOTIFYICONDATAW tray{};
 HHOOK hook;
@@ -129,7 +130,7 @@ LRESULT CALLBACK mouseEvent(int code, WPARAM w, LPARAM l) {
     if (code == HC_ACTION && !choosingFile && w != WM_MOUSEMOVE && !IsWindowVisible(overlay)) {
         auto p = ((MSLLHOOKSTRUCT *)l)->pt;
         auto hit = WindowFromPoint(p);
-        bool inside = hit == card || hit == bar;
+        bool inside = hit == card || hit == bar || memo::owns(hit);
         if (w == WM_LBUTTONDOWN) {
             held = !inside;
             auto root = GetAncestor(hit, GA_ROOT);
@@ -424,7 +425,7 @@ void syncTray(State next) {
     tray.uFlags = NIF_ICON | NIF_TIP;
     const wchar_t *label = hud::active(next) ? L"处理中" : next == State::Done ? L"已完成" :
                            next == State::Failed ? L"请查看提示" : L"待机";
-    swprintf_s(tray.szTip, L"零语 · %ls  |  Alt+Q 划词  Alt+S 截图", label);
+    swprintf_s(tray.szTip, L"零语 Memo · %ls  |  Alt+M 便签  Alt+N 速记", label);
     Shell_NotifyIconW(NIM_MODIFY, &tray);
 }
 void registerTray() {
@@ -434,7 +435,7 @@ void registerTray() {
     tray.uID = 1;
     tray.uCallbackMessage = TRAY;
     if (!tray.szTip[0])
-        wcscpy_s(tray.szTip, L"零语 · 待机  |  Alt+Q 划词  Alt+S 截图");
+        wcscpy_s(tray.szTip, L"零语 Memo  |  Alt+M 便签  Alt+N 速记");
     Shell_NotifyIconW(NIM_ADD, &tray);
 }
 void toggleGlobal() {
@@ -524,6 +525,10 @@ void frameOption(int choice) {
 }
 void menu() {
     HMENU m = CreatePopupMenu();
+    AppendMenuW(m, MF_STRING, 10, L"桌面便签与待办\tAlt+M");
+    AppendMenuW(m, MF_STRING, 11, L"悬浮速记\tAlt+N");
+    AppendMenuW(m, MF_STRING, 12, L"新建待办…");
+    AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
     auto frame = CreatePopupMenu();
     const wchar_t *sizes[] = {L"悬浮球", L"小相框", L"中相框", L"大相框", L"特大相框"};
     static_assert(size(sizes) == size(frameSizes));
@@ -568,6 +573,9 @@ void menu() {
     SetForegroundWindow(mainWin);
     int choice = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, p.x, p.y, 0, mainWin, nullptr);
     DestroyMenu(m);
+    if (choice == 10) memo::showBoard();
+    if (choice == 11) memo::quickNote();
+    if (choice == 12) memo::compose(true);
     if (choice == 9)
         toggleGlobal();
     if (choice == 8) {
@@ -616,7 +624,7 @@ void menu() {
         beginShot();
     if (choice == 3)
         closeCard();
-    if (choice == 4)
+    if (choice == 4 && memo::canExit())
         PostQuitMessage(0);
 }
 LRESULT CALLBACK mainProc(HWND h, UINT m, WPARAM w, LPARAM l) {
@@ -636,12 +644,12 @@ LRESULT CALLBACK mainProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         return 0;
     case TRAY:
         if (l == WM_LBUTTONDBLCLK)
-            editSettings();
+            memo::showBoard();
         if (l == WM_RBUTTONUP)
             menu();
         return 0;
     case WM_CLOSE:
-        PostQuitMessage(0);
+        if (memo::canExit()) PostQuitMessage(0);
         return 0;
     case WM_HOTKEY: {
         if (choosingFile)
@@ -661,6 +669,10 @@ LRESULT CALLBACK mainProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             toggleGlobal();
         if (w == 4)
             closeCard();
+        if (w == 5)
+            memo::showBoard();
+        if (w == 6)
+            memo::quickNote();
         return 0;
     }
     case DISMISS:
@@ -795,23 +807,23 @@ HWND window(const wchar_t *name, WNDPROC proc, DWORD ex, DWORD style) {
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR cmd, int) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-    W args = cmd;
+    W args = trim(cmd);
     bool test = args.starts_with(L"--test");
     if (!test) {
-        HANDLE instance = CreateMutexW(nullptr, FALSE, L"Local\\MintRead.App.v1");
+        HANDLE instance = CreateMutexW(nullptr, FALSE, L"Local\\REIsaid.Memo.v1");
         if (!instance || GetLastError() == ERROR_ALREADY_EXISTS) {
-            PostMessageW(FindWindowW(L"MintRead.Main", nullptr), TRAY, 1, WM_LBUTTONDBLCLK);
+            PostMessageW(FindWindowW(L"REIsaid.Memo.Main", nullptr), TRAY, 1, WM_LBUTTONDBLCLK);
             return 0;
         }
     }
     wchar_t dir[MAX_PATH]{};
-    SHGetFolderPathW(nullptr, CSIDL_LOCAL_APPDATA, nullptr, 0, dir);
-    // Keep the original data path and instance guard for in-place upgrades.
-    home = fs::path(dir) / L"MintRead";
+    if (FAILED(SHGetFolderPathW(nullptr, CSIDL_LOCAL_APPDATA, nullptr, 0, dir))) return 1;
+    home = fs::path(dir) / L"REIsaid-Memo";
     if (!test)
         try {
             cfg = readConfig();
         } catch (...) {
+            cfg.automatic = false;
             MessageBoxW(nullptr, L"设置读取失败，请检查配置文件。", L"零语 · REIsaid", MB_ICONWARNING);
         }
     tray.hIcon = trayIcon(1);
@@ -819,7 +831,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR cmd, int) {
         FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
                                    (IUnknown **)fonts.GetAddressOf())))
         return 2;
-    mainWin = window(L"MintRead.Main", mainProc, WS_EX_TOOLWINDOW, WS_POPUP);
+    mainWin = window(L"REIsaid.Memo.Main", mainProc, WS_EX_TOOLWINDOW, WS_POPUP);
     card = window(L"REIsaid.Card", cardProc, WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_TOOLWINDOW, WS_POPUP);
     bar = window(L"REIsaid.Bar", barProc, WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_TOOLWINDOW, WS_POPUP);
     settings = window(L"REIsaid.Settings", settingsProc, 0,
@@ -889,6 +901,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR cmd, int) {
     }
     if (test)
         return checks(args);
+    if (!memo::start()) return 4;
     reportState(State::Ready);
     DragAcceptFiles(bar, TRUE);
     placeBar();
@@ -897,8 +910,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR cmd, int) {
     schedulePortrait();
     hook = SetWindowsHookExW(WH_MOUSE_LL, mouseEvent, GetModuleHandleW(nullptr), 0);
     W unavailable;
-    for (int i = 0; i < 4; i++) {
-        auto key = L"QSPX"[i];
+    for (int i = 0; i < 6; i++) {
+        auto key = L"QSPXMN"[i];
         if (!RegisterHotKey(mainWin, i + 1, MOD_ALT | MOD_NOREPEAT, key))
             unavailable += W(L" Alt+") + key;
     }
@@ -909,10 +922,11 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR cmd, int) {
     if (!hook)
         tip(L"自动划词监听不可用，请使用快捷键。");
     album::advance(true);
-    if (cfg.model.empty() || args == L"--settings")
+    if (args == L"--settings")
         editSettings();
     MSG msg{};
     while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
+        if (memo::key(msg)) continue;
         if (IsWindowVisible(settings) && IsDialogMessageW(settings, &msg))
             continue;
         TranslateMessage(&msg);
@@ -920,7 +934,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR cmd, int) {
     }
     UnhookWindowsHookEx(hook);
     Shell_NotifyIconW(NIM_DELETE, &tray);
-    for (int i = 1; i <= 4; i++)
+    for (int i = 1; i <= 6; i++)
         UnregisterHotKey(mainWin, i);
     ExitProcess(0);
 }

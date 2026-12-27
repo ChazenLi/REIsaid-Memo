@@ -1,6 +1,7 @@
 #pragma once
 void beginShot();
 void menu();
+namespace memo { void quickNote(); }
 void acquire(HWND, POINT, bool, bool deep = false);
 void choosePicture(W path = {});
 void dismiss();
@@ -238,6 +239,10 @@ LRESULT CALLBACK barProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             return 0;
         }
         expandBar(false);
+        if (action == 1) {
+            memo::quickNote();
+            return 0;
+        }
         if (action == 5) {
             choosePicture();
             return 0;

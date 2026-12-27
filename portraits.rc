@@ -47,11 +47,11 @@ BEGIN
  BEGIN
   BLOCK "040904B0"
   BEGIN
-   VALUE "FileDescription", "REIsaid"
+   VALUE "FileDescription", "REIsaid Memo"
    VALUE "FileVersion", "0.16.0"
    VALUE "InternalName", "REIsaid"
    VALUE "OriginalFilename", "REIsaid.exe"
-   VALUE "ProductName", "REIsaid"
+   VALUE "ProductName", "REIsaid Memo"
    VALUE "ProductVersion", "0.16.0"
   END
  END
