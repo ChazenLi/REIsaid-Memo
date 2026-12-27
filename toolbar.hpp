@@ -20,23 +20,30 @@ void paintBar(Glass &g, int hot = 0, bool open = true, bool left = true, W path 
     float t = left ? 0 : ballSize();
     bool error = translationTools && state == State::Failed;
     const auto halo = hud::now();
-    g.d->Clear(ColorF(navy));
+    g.d->Clear(ColorF(translationTools ? 0x243963 : memo::background));
+    g.d->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
     if (cfg.frame) album::paint(g, x, float(ballSize()), halo, hot == 1);
-    else hud::portrait(g, x, 0, float(ballSize()), halo, hot == 1, memo::currentPortrait());
+    else {
+        float s = float(ballSize());
+        g.logo(x,0,s,false,0xffffff,memo::currentPortrait());
+        memo::skin::ring(g,x+s/2,s/2,s*.47f,0xffffff,s*.065f);
+        if (translationTools || hud::active(state) || error)
+            hud::ring(g,x+s/2,s/2,halo,hot==1,s/60);
+        else memo::skin::ring(g,x+s/2,s/2,s*.48f,hot==1?memo::skin::cobalt:0xabc1eb,1.5f);
+    }
     int count = memo::pendingCount();
     if (count) {
         float cx = x + ballSize() - 19;
         bool due = memo::ringing >= 0;
-        g.dot(cx, 19, 10, 10, due ? 0xc52736 : ice, 1.6f);
-        g.text(count > 9 ? L"9+" : to_wstring(count), cx - 10, 11, 20, 11.5f,
-               due ? paper : outline, true, true);
+        g.dot(cx, 17, 11, 11, 0xffffff);
+        g.dot(cx, 17, 9.5f, 9.5f, due ? 0xd6566f : memo::skin::cobalt);
+        g.text(count > 9 ? L"9+" : to_wstring(count), cx - 10, 9, 20, 11.5f, 0xffffff, true, true);
     }
     if (!open) return;
     D2D1_MATRIX_3X2_F previous;
     g.d->GetTransform(&previous);
     g.d->SetTransform(Matrix3x2F::Translation(0, float(wingTop())) * previous);
-    g.cel(t + 2, 3, wing - 6, 51, 12, blue, 3, 2);
-    hud::rim(g, t + 3.3f, 4.3f, wing - 8.6f, 48.4f, 10.7f, halo);
+    g.box(t+1,2,wing-2,56,13,translationTools ? 0x243963 : 0xffffff,1,translationTools ? 0x506a94 : 0xc9d7ed);
     W name = appName(path);
     if (name == L"Mozilla Firefox")
         name = L"Firefox";
@@ -53,20 +60,22 @@ void paintBar(Glass &g, int hot = 0, bool open = true, bool left = true, W path 
 
     if (translationTools && !detail.empty() && (error || hud::active(state) || (enabled && path == lastPath)))
         msg = detail;
-    g.dot(t + 15, 15, 4, 4, error ? halo.light : memo::ringing >= 0 ? signal : ice, 1.3f);
-    g.text(msg, t + 25, 6, 203, 12, error ? 0xffddd8 : paper, true);
-    hud::rail(g, t + 231, 8, 40, halo);
-    g.box(t + 277, 6, 82, 17, 5, hot == SwitchTools ? soft : navy);
-    g.text(translationTools ? L"‹  返回便签" : cfg.automatic ? L"翻译 · 自动开" : L"翻译工具  ›", t + 277, 6, 82, 12,
-           hot == SwitchTools ? navy : paper, true, true);
+    unsigned mark = translationTools ? (error ? halo.light : ice) : memo::ringing >= 0 ? memo::skin::rose : memo::skin::teal;
+    g.dot(t+18,16,3.5f,3.5f,mark);
+    g.text(msg,t+30,7,235,12,translationTools ? (error ? 0xffddd8 : paper) : memo::muted,true);
+    g.box(t+273,5,87,20,9,hot==SwitchTools ? 0xdce7ff : translationTools ? 0x354f7c : memo::skin::pale);
+    g.text(translationTools ? L"‹  返回便签" : cfg.automatic ? L"翻译 · 自动开" : L"翻译工具  ›", t+273,6,87,12,
+           translationTools&&hot!=SwitchTools ? paper : memo::skin::cobalt,true,true);
     if (!translationTools) {
-        W labels[] = {L"悬浮速记", L"＋ 新建待办", L"桌面便签"};
-        if (count) labels[2] += L"  ·  " + to_wstring(count);
-        for (int i = 0; i < 3; ++i) {
-            float a = t + 9 + i * 118;
-            bool active = hot == QuickEntry + i;
-            g.cel(a, 26, 112, 22, 4, active ? soft : i ? secondary : ice, 1.3f, 1.25f);
-            g.text(labels[i], a, 28, 112, 12, i && !active ? paper : outline, true, true);
+        W labels[] = {L"悬浮速记", L"新建待办", L"桌面便签"};
+        int icons[] = {memo::Quick,memo::Add,memo::Note};
+        for (int i=0;i<3;i++) {
+            float a = t+8+i*118;
+            bool over = hot == QuickEntry+i;
+            if (over) g.box(a,27,114,26,8,memo::skin::pale);
+            if (i) g.stroke(a-2,32,a-2,48,memo::skin::border);
+            memo::skin::icon(g,icons[i],a+24,40,memo::skin::cobalt);
+            g.text(labels[i],a+40,30,74,13,over?memo::skin::cobalt:memo::ink,true);
         }
         g.d->SetTransform(previous);
         return;
@@ -76,8 +85,8 @@ void paintBar(Glass &g, int hot = 0, bool open = true, bool left = true, W path 
     unsigned colors[] = {ice, secondary, secondary, secondary, cfg.automatic ? 0xffaaa2 : ice};
     for (int i = 0; i < 5; i++) {
         float a = t + 9 + i * 71;
-        g.cel(a, 26, 65, 22, 4, hot == i + 2 ? soft : colors[i], 1.3f, 1.25f);
-        g.text(names[i], a, 28, 65, 12, colors[i] == secondary && hot != i + 2 ? paper : outline, true, true);
+        g.box(a, 27, 66, 25, 8, hot == i + 2 ? soft : colors[i]);
+        g.text(names[i], a, 31, 66, 12, colors[i] == secondary && hot != i + 2 ? paper : outline, true, true);
     }
     g.d->SetTransform(previous);
 }

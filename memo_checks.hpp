@@ -146,7 +146,28 @@ template <typename Check> void checkRoutines(Check check) {
     check(reviewing && IsWindowVisible(item(Body)) && !IsWindowVisible(item(Entries)) &&
               textOf(item(Body)).find(L"已完成") != W::npos,
           "Memo review page shows readable summary instead of overlapping controls");
+    SetWindowTextW(item(Body), L"短短的一行。");
+    RedrawWindow(item(Body), nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW);
+    check(!(GetWindowLongW(item(Body), GWL_STYLE) & WS_VSCROLL),
+          "Memo hides inactive scrollbars for short notes");
+    SetWindowTextW(item(Body), W(2100, L'文').c_str());
+    RedrawWindow(item(Body), nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW);
+    check((GetWindowLongW(item(Body), GWL_STYLE) & WS_VSCROLL) != 0, "Memo restores scrolling on long notes");
     setPage(false);
+    book.tasks.insert(book.tasks.begin(), Task{L"圆圈测试"});
+    updateTasks(0);
+    auto list = item(List);
+    LPARAM point = MAKELPARAM(scale(list, 20), scale(list, 24));
+    SendMessageW(list, WM_LBUTTONDOWN, MK_LBUTTON, point);
+    SendMessageW(list, WM_LBUTTONUP, 0, point);
+    check(book.tasks[0].done && readBook().tasks[0].done, "Memo clicking checkbox persists completion");
+    SendMessageW(list, WM_LBUTTONDOWN, MK_LBUTTON, point);
+    SendMessageW(list, WM_LBUTTONUP, 0, MAKELPARAM(scale(list, 85), scale(list, 24)));
+    check(book.tasks[0].done, "Memo dragging off checkbox cancels the toggle");
+    SendMessageW(list, WM_LBUTTONDOWN, MK_LBUTTON, point);
+    SendMessageW(list, WM_LBUTTONUP, 0, point);
+    check(!book.tasks[0].done && book.journal.back().action == L"重开",
+          "Memo checking completed item reopens it");
     auto noon = at(2027, 6, 21, 12);
     quickNote();
     auto focus = GetFocus();

@@ -44,14 +44,18 @@ LRESULT CALLBACK bubbleProc(HWND h, UINT msg, WPARAM w, LPARAM l) {
         RECT r{};
         GetClientRect(h, &r);
         glassDC(dc, r, GetDpiForWindow(h), [](Glass &g) {
-            g.d->Clear(ColorF(navy));
-            g.box(2, 2, 288, 64, 10, background);
+            g.d->Clear(ColorF(skin::border));
+            g.box(1, 1, 290, 66, 11, skin::white);
+            skin::gradient(g, RectF(2, 11, 260, 57), Point2F(2, 0), Point2F(110, 0),
+                           {{0, ColorF(0xf1f6ff)}, {1, ColorF(skin::white)}});
+            auto tint = bubbleType == BubbleType::Rest ? skin::teal : skin::cobalt;
+            g.box(1, 21, 4, 26, 2, tint);
             W label = bubbleType == BubbleType::Rest    ? L"专注结束   /   点击收起"
                       : bubbleType == BubbleType::Recap ? L"睡前回顾   /   点击查看"
                                                         : L"绫波丽   /   REI 00";
-            g.text(label, 16, 9, 248, 12, blue, true);
-            g.text(L"×", 264, 7, 20, 15, muted);
-            g.text(bubbleLine, 16, 31, 264, 14, ink, true);
+            g.text(label, 19, 9, 248, 12, tint, true);
+            skin::icon(g, Hide, 271, 18, muted);
+            g.text(bubbleLine, 19, 31, 261, 14, ink, true);
         });
         if (msg == WM_PAINT)
             EndPaint(h, &ps);

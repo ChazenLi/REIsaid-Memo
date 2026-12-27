@@ -35,8 +35,8 @@ enum Id {
     Month,
     Repeat
 };
-constexpr int width = 376, boardHeight = 522, composeHeight = 268, alertHeight = 190;
-constexpr unsigned background = 0xeff5fe, ink = 0x14315c, muted = 0x506987;
+constexpr int width = 408, boardHeight = 600, composeHeight = 374, alertHeight = 234;
+constexpr unsigned background = 0xf3f6fc, ink = 0x203050, muted = 0x637393;
 constexpr UINT_PTR saveTimer = 1, clockTimer = 2;
 HWND board{}, editor{}, alert{};
 Book book;
@@ -95,59 +95,61 @@ int scale(HWND h, int v) {
     return MulDiv(v, GetDpiForWindow(h), 96);
 }
 
+} // namespace memo
+#include "memo_theme.hpp"
+namespace memo {
 void layout(HWND h) {
     int slot = h == board ? 0 : h == editor ? 1 : 2;
     HFONT old = typeface[slot];
-    auto font = typeface[slot] = CreateFontW(-scale(h, 15), 0, 0, 0, 400, 0, 0, 0, DEFAULT_CHARSET, 0, 0,
-                                             CLEARTYPE_QUALITY, 0, L"Microsoft YaHei UI");
+    auto font = typeface[slot] =
+        CreateFontW(-scale(h, h == alert ? 17 : 15), 0, 0, 0, h == alert ? 600 : 400, 0, 0, 0,
+                    DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Microsoft YaHei UI");
     auto move = [&](int id, int x, int y, int w, int b) {
-        if (id < Timeline && y >= 56)
-            y += 36;
         auto c = GetDlgItem(h, id);
         SendMessageW(c, WM_SETFONT, WPARAM(font), FALSE);
         MoveWindow(c, scale(h, x), scale(h, y), scale(h, w), scale(h, b), TRUE);
     };
     if (h == board) {
-        move(Timeline, 144, 13, 78, 30);
-        move(Talk, 288, 62, 72, 28);
-        move(PreviousDay, 16, 100, 76, 29);
-        move(NextDay, 284, 100, 76, 29);
-        move(Entries, 22, 147, 332, 176);
-        SendMessageW(item(Entries), LB_SETITEMHEIGHT, 0, scale(h, 44));
-        move(Body, 26, reviewing ? 152 : 348, 324, reviewing ? 305 : 109);
-        move(Archive, 129, 476, 89, 32);
-        move(Query, 148, 103, 210, 26);
-        move(Month, 16, 101, 123, 210);
-        move(Today, 16, 476, 106, 32);
-        move(ExportDay, 225, 476, 135, 32);
-        move(Pin, 230, 13, 84, 30);
-        move(Hide, 322, 13, 38, 30);
-        move(Agenda, 231, 100, 129, 29);
-        move(Note, 26, 114, 324, 108);
-        move(Quick, 176, 250, 80, 32);
-        move(Add, 264, 250, 96, 32);
-        move(List, 22, 300, 332, 126);
-        SendMessageW(item(List), LB_SETITEMHEIGHT, 0, scale(h, 42));
-        move(Toggle, 16, 440, 136, 32);
-        move(Edit, 160, 440, 96, 32);
-        move(Remove, 264, 440, 96, 32);
+        move(Timeline, 20, 101, 94, 32);
+        move(Talk, 120, 101, 94, 32);
+        move(PreviousDay, 18, 148, 96, 34);
+        move(NextDay, 294, 148, 96, 34);
+        move(Entries, 26, 201, 356, 200);
+        SendMessageW(item(Entries), LB_SETITEMHEIGHT, 0, scale(h, 50));
+        move(Body, 34, reviewing ? 207 : 436, 340, reviewing ? 313 : 84);
+        move(Archive, 134, 544, 98, 40);
+        move(Query, 174, 155, 202, 23);
+        move(Month, 20, 152, 126, 210);
+        move(Today, 18, 544, 108, 40);
+        move(ExportDay, 240, 544, 150, 40);
+        move(Pin, 324, 12, 32, 32);
+        move(Hide, 362, 12, 32, 32);
+        move(Agenda, 247, 345, 133, 34);
+        move(Note, 34, 192, 340, 84);
+        move(Quick, 300, 151, 77, 32);
+        move(Add, 290, 300, 100, 35);
+        move(List, 26, 382, 356, 144);
+        SendMessageW(item(List), LB_SETITEMHEIGHT, 0, scale(h, 48));
+        move(Toggle, 18, 544, 146, 40);
+        move(Edit, 172, 544, 105, 40);
+        move(Remove, 285, 544, 105, 40);
     } else if (h == editor) {
-        move(Mode, 230, 13, 84, 30);
-        move(Hide, 322, 13, 38, 30);
-        move(Input, 26, 79, 324, 59);
-        move(Date, 74, 156, 286, 28);
-        move(Repeat, 74, 229, 164, 190);
-        move(Submit, 246, 190, 114, 32);
+        move(Mode, 20, 101, 112, 32);
+        move(Hide, 362, 12, 32, 32);
+        move(Input, 34, 160, 340, taskMode ? 52 : 108);
+        move(Date, 103, 233, 271, 28);
+        move(Repeat, 103, 273, 271, 185);
+        move(Submit, 245, 318, 145, 40);
     } else {
-        move(Later, 16, 108, 118, 32);
-        move(ViewTask, 140, 108, 62, 32);
-        move(Ack, 208, 108, 74, 32);
-        move(Finish, 288, 108, 72, 32);
+        move(Later, 17, 181, 120, 38);
+        move(ViewTask, 142, 181, 62, 38);
+        move(Ack, 209, 181, 85, 38);
+        move(Finish, 299, 181, 92, 38);
     }
     if (old)
         DeleteObject(old);
     SetWindowRgn(
-        h, CreateRoundRectRgn(0, 0, scale(h, width) + 1, scale(h, height(h)) + 1, scale(h, 24), scale(h, 24)),
+        h, CreateRoundRectRgn(0, 0, scale(h, width) + 1, scale(h, height(h)) + 1, scale(h, 36), scale(h, 36)),
         TRUE);
     InvalidateRect(h, nullptr, FALSE);
 }
@@ -483,7 +485,10 @@ void updateTasks(int index) {
 #include "memo_extras.hpp"
 namespace memo {
 void setMode(bool task) {
-    taskMode = task;
+    if (taskMode != task) {
+        taskMode = task;
+        layout(editor);
+    }
     ShowWindow(item(Repeat), task ? SW_SHOWNA : SW_HIDE);
     ShowWindow(item(Date), task ? SW_SHOWNA : SW_HIDE);
     ShowWindow(item(Mode), editing >= 0 ? SW_HIDE : SW_SHOWNA);
@@ -739,10 +744,8 @@ void paint(HWND h, HDC dc) {
     GetClientRect(h, &r);
     glassDC(dc, r, GetDpiForWindow(h), [&](Glass &g) {
         g.d->Clear(ColorF(background));
-        g.box(0, 0, width, 56, 0, navy);
-        if (h != board)
-            g.rail(151, 22, h == alert ? 44 : 60);
-        g.logo(14, 9, 38, false, ice, currentPortrait());
+        g.d->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+        skin::sky(g, h == alert && ringing >= 0 ? dayOf(book.tasks[ringing].due) : W{});
         W title = h == board     ? (reviewing     ? L"睡前回顾"
                                     : searching   ? L"记忆档案"
                                     : historyOpen ? L"每日记录"
@@ -751,7 +754,7 @@ void paint(HWND h, HDC dc) {
                   : editing >= 0 ? L"编辑待办"
                   : taskMode     ? L"新建待办"
                                  : L"悬浮速记";
-        g.text(title, 62, 15, 81, 18, paper, true);
+        g.text(title, 21, 33, 203, 24, ink, true);
         W line = h == alert    ? alertLine
                  : h == editor ? rei::say(taskMode ? "task" : "quick", book.journal.size())
                                : voice(time(nullptr));
@@ -764,69 +767,83 @@ void paint(HWND h, HDC dc) {
             line = rei::say("review", book.journal.size());
         if (h == board && backupError)
             line = L"备份失败。请检查陪伴设置。";
-        g.text(L"绫波丽", 17, 67, 48, 13, blue, true);
         if (h == board && dirty)
             line = failed ? L"保存失败。稍后再试。" : L"保存中…";
-        g.text(line, 67, 67, h == board && !historyOpen ? 219 : 292, 12.5f,
-               h == board && failed ? 0xac2d42 : ink);
+        g.text(line, 22, 71, 228, 13, h == board && (failed || backupError) ? skin::rose : 0x435d81);
         if (h == board && historyOpen) {
             if (reviewing) {
-                g.text(L"今天  /  " + journalDay, 16, 101, 344, 17, ink, true, true);
-                g.box(16, 141, 344, 325, 10, 0xffffff, 1, 0xd0def1);
+                g.text(L"今天  /  " + journalDay, 18, 151, 372, 17, ink, true, true);
+                skin::card(g, 18, 191, 372, 344);
                 return;
             }
             if (!searching)
-                g.text(journalDay, 92, 101, 192, 17, ink, true, true);
-            g.box(16, 141, 344, 188, 10, 0xffffff, 1, 0xd0def1);
-            g.box(16, 338, 344, 128, 10, 0xffffff, 1, 0xd0def1);
+                g.text(journalDay, 116, 152, 176, 17, ink, true, true);
+            else
+                skin::card(g, 156, 148, 234, 36);
+            skin::card(g, 18, 191, 372, 220);
+            skin::card(g, 18, 421, 372, 114);
             int count = int(SendMessageW(item(Entries), LB_GETCOUNT, 0, 0));
             if (!count) {
-                g.text(searching ? L"没有匹配的记录" : L"当天没有记录", 16, 217, 344, 16, muted, true, true);
-                g.text(L"速记和待办会按时间保存在这里。", 16, 389, 344, 13, muted, false, true);
+                g.text(searching ? L"没有匹配的记录" : L"当天没有记录", 18, 286, 372, 16, muted, true, true);
+                g.text(L"速记和待办会按时间保存在这里。", 18, 463, 372, 13, muted, false, true);
             }
-            if (count)
-                g.text(to_wstring(count) + L" 条", 305, 67, 53, 12, muted, false, true);
+            g.text(to_wstring(count) + L" 条记录", 129, 108, 108, 13, muted, true);
             return;
         }
-        g.d->SetTransform(Matrix3x2F::Translation(0, 36));
         if (h == board) {
             W first = L"今天没有定时安排";
             if (!brief.yesterday.empty() && (brief.today.empty() || showing(Reply::Carry)))
                 first = L"昨日  " + briefTitle(book.tasks[brief.yesterday.front()]);
             else if (!brief.today.empty())
                 first = briefTitle(book.tasks[brief.today.front()]);
-            g.text(first, 17, 69, 208, 13, muted, true);
-            g.box(16, 103, 344, 131, 10, 0xffffff, 1, 0xd0def1);
-            g.text(L"待办  " + to_wstring(pendingCount()), 17, 255, 76, 16, ink, true);
+            skin::card(g, 18, 144, 372, 146);
+            skin::icon(g, Note, 40, 167, skin::cobalt);
+            g.text(L"随手记", 57, 156, 69, 15, ink, true);
+            g.text(brief.day, 122, 159, 136, 12, muted);
+            g.stroke(34, 184.5f, 374, 184.5f, 0xedf1f7);
+            g.text(L"待办", 21, 305, 48, 17, ink, true);
+            g.box(67, 307, 33, 22, 10, skin::pale);
+            g.text(to_wstring(pendingCount()), 67, 309, 33, 12, skin::cobalt, true, true);
             if (brief.streak)
-                g.text(L"连续 " + to_wstring(brief.streak) + L" 天", 92, 257, 81, 12, muted);
-            g.box(16, 294, 344, 138, 10, 0xffffff, 1, 0xd0def1);
+                g.text(L"连续记录 " + to_wstring(brief.streak) + L" 天", 112, 309, 152, 12, muted);
+            skin::card(g, 18, 342, 372, 193);
+            g.box(19, 343, 370, 37, 13, skin::frost);
+            g.box(19, 361, 370, 18, 0, skin::frost);
+            skin::icon(g, Agenda, 39, 362, skin::cobalt);
+            g.text(first, 55, 352, 187, 13, 0x435d81, true);
             if (book.tasks.empty()) {
-                g.text(L"还没有待办", 16, 339, 344, 15, ink, true, true);
-                g.text(L"点「＋ 待办」添加事项和提醒时间", 16, 366, 344, 13, muted, false, true);
+                g.text(L"还没有待办", 18, 426, 372, 16, ink, true, true);
+                g.text(L"点「新待办」添加事项和提醒时间", 18, 456, 372, 13, muted, false, true);
             }
         } else if (h == editor) {
-            g.box(16, 68, 344, 81, 10, 0xffffff, 1, 0xd0def1);
-            if (taskMode)
-                g.text(L"提醒", 18, 160, 54, 14, ink, true);
-            else
-                g.text(L"记录会另起一行，保留原有内容", 18, 161, 330, 13, muted);
-            if (taskMode)
-                g.text(L"重复", 18, 197, 54, 14, ink, true);
-            else
-                g.text(L"Ctrl + Enter 保存   ·   Esc 取消", 18, 196, 222, 13, muted);
+            skin::card(g, 18, 144, 372, 164);
+            if (taskMode) {
+                g.stroke(34, 221, 374, 221, skin::border);
+                skin::icon(g, Date, 41, 247, skin::cobalt);
+                skin::icon(g, Repeat, 41, 285, skin::cobalt);
+                g.text(L"提醒", 58, 237, 46, 14, muted, true);
+                g.text(L"重复", 58, 275, 46, 14, muted, true);
+            } else {
+                g.text(L"另起一行，追加到便签末尾", 34, 278, 336, 12, muted);
+            }
+            g.text(L"Ctrl + Enter 保存    /    Esc 取消", 22, 330, 218, 12, muted);
         } else if (ringing >= 0) {
-            g.d->SetTransform(Matrix3x2F::Identity());
             auto &t = book.tasks[ringing];
-            g.text(stamp(t.due), 216, 19, 154, 13, ice);
+            g.text(stamp(t.due).substr(12), 135, 37, 90, 21, skin::rose, true);
+            skin::card(g, 18, 108, 372, 63);
+            g.box(19, 126, 4, 27, 2, 0xe27889);
         }
     });
     if (h == alert && ringing >= 0) {
         int saved = SaveDC(dc);
         SelectObject(dc, typeface[2]);
         SetBkMode(dc, TRANSPARENT);
-        SetTextColor(dc, RGB(20, 49, 92));
-        RECT area{scale(h, 17), scale(h, 98), scale(h, 359), scale(h, 142)};
+        SetTextColor(dc, RGB(32, 48, 80));
+        RECT area{scale(h, 36), scale(h, 115), scale(h, 375), scale(h, 165)};
+        RECT measure = area;
+        int linesHeight = DrawTextW(dc, book.tasks[ringing].title.c_str(), -1, &measure,
+                                    DT_CALCRECT | DT_NOPREFIX | DT_WORDBREAK);
+        area.top += max<LONG>(0, (area.bottom - area.top - linesHeight) / 2);
         DrawTextW(dc, book.tasks[ringing].title.c_str(), -1, &area,
                   DT_NOPREFIX | DT_WORDBREAK | DT_EDITCONTROL | DT_END_ELLIPSIS);
         RestoreDC(dc, saved);
@@ -841,51 +858,47 @@ void draw(const DRAWITEMSTRUCT &d) {
     RECT r{0, 0, d.rcItem.right - d.rcItem.left, d.rcItem.bottom - d.rcItem.top};
     glassDC(d.hDC, r, GetDpiForWindow(h), [&](Glass &g) {
         float w = r.right * 96.f / GetDpiForWindow(h), b = r.bottom * 96.f / GetDpiForWindow(h);
+        g.d->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+        g.d->Clear(ColorF(skin::white));
+        if ((d.CtlID == List || d.CtlID == Entries) && (d.itemState & ODS_SELECTED))
+            g.box(0, 1, w, b - 2, 10, 0xeff3ff);
         if (d.CtlID == Entries) {
-            g.d->Clear(ColorF((d.itemState & ODS_SELECTED) ? 0xe1eeff : 0xffffff));
             if (d.itemData >= book.journal.size())
                 return;
             const auto &e = book.journal[d.itemData];
-            unsigned color = e.action == L"提醒" ? 0xc52736 : e.action == L"完成" ? 0x087267 : blue;
-            g.stroke(56, 0, 56, 44, 0xbad1e9);
-            g.dot(56, 14, 4, 4, color);
-            g.text(e.when.substr(12), 5, 5, 47, 13, muted, true);
-            g.text(searching ? e.when.substr(0, 10) + L"  ·  " + e.action : e.action, 70, 3, w - 76, 13,
+            unsigned color = e.action == L"提醒"   ? skin::rose
+                             : e.action == L"完成" ? skin::teal
+                                                   : skin::cobalt;
+            g.stroke(65, 0, 65, b, 0xdfe6f6);
+            g.dot(65, 16, 5, 5, skin::white);
+            g.dot(65, 16, 3.5f, 3.5f, color);
+            g.text(e.when.substr(12), 9, 7, 51, 13, muted, true);
+            g.text(searching ? e.when.substr(0, 10) + L"  ·  " + e.action : e.action, 82, 5, w - 92, 13,
                    color, true);
             W brief = e.text.substr(0, e.text.find_first_of(L"\r\n"));
-            g.text(brief, 70, 21, w - 76, 14, ink);
+            g.text(brief, 82, 24, w - 92, 14, ink);
             return;
         }
         if (d.CtlID == List) {
             const auto &t = book.tasks[d.itemID];
             bool late = !t.done && t.due && t.due <= time(nullptr);
-            g.d->Clear(ColorF((d.itemState & ODS_SELECTED) ? 0xe1eeff : 0xffffff));
-            g.dot(12, 20, 4, 4, t.done ? 0x26977f : late ? 0xd44243 : 0x2266ce);
+            if (t.done) {
+                g.dot(20, b / 2, 9, 9, skin::teal);
+                skin::icon(g, Toggle, 20, b / 2, skin::white);
+            } else
+                skin::ring(g, 20, b / 2, 8, late ? skin::rose : 0x90a5d7);
             W line = t.title;
             replace_if(line.begin(), line.end(), [](wchar_t c) { return c == L'\r' || c == L'\n'; }, L' ');
-            g.text(line, 26, 1, w - 32, 14, t.done ? muted : ink, true);
+            g.text(line, 40, 4, w - 52, 14, t.done ? muted : ink, !t.done);
             W status = t.done   ? L"已完成"
                        : !t.due ? L"无提醒"
                                 : (late ? L"已到期   " : L"提醒   ") + stamp(t.due);
             if (t.repeat)
                 status += L"  ·  " + repeatLabel(t.repeat);
-            g.text(status, 26, 21, w - 32, 12, late ? 0xb9323e : muted);
+            g.text(status, 40, 25, w - 52, 12, late ? skin::rose : t.done ? skin::teal : muted);
             return;
         }
-        bool header = d.CtlID == Pin || d.CtlID == Hide || d.CtlID == Mode || d.CtlID == Timeline;
-        bool primary = d.CtlID == Add || d.CtlID == Submit || d.CtlID == Finish || d.CtlID == ExportDay;
-        bool disabled = d.itemState & ODS_DISABLED;
-        bool on = d.CtlID == Pin && book.top;
-        g.d->Clear(ColorF(header ? navy : background));
-        unsigned fill = on ? ice : header ? surface : primary ? blue : 0xdbe9fb;
-        unsigned fg = disabled            ? 0x8499b5
-                      : on                ? navy
-                      : header || primary ? paper
-                      : d.CtlID == Remove ? 0xae3745
-                                          : ink;
-        g.box(1, 1, w - 2, b - 2, 7, d.itemState & ODS_SELECTED ? 0x78aae2 : fill, 1,
-              d.itemState & ODS_FOCUS ? 0x60aaff : 0);
-        g.text(textOf(d.hwndItem), 0, (b - 20) / 2, w, 14, fg, true, true);
+        skin::button(g, d, w, b);
     });
     RestoreDC(d.hDC, n);
 }
@@ -1018,7 +1031,7 @@ LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_CTLCOLORLISTBOX:
     case WM_CTLCOLORSTATIC:
     case WM_CTLCOLOREDIT:
-        SetTextColor(HDC(w), RGB(20, 49, 92));
+        SetTextColor(HDC(w), RGB(32, 48, 80));
         SetBkColor(HDC(w), RGB(255, 255, 255));
         return LRESULT(GetStockObject(WHITE_BRUSH));
     case WM_DRAWITEM:
@@ -1033,7 +1046,7 @@ LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_NCHITTEST: {
         POINT p{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
         ScreenToClient(h, &p);
-        if (p.y < scale(h, 56) && ChildWindowFromPoint(h, p) == h)
+        if (p.y < scale(h, h == alert ? 103 : 142) && ChildWindowFromPoint(h, p) == h)
             return HTCAPTION;
         break;
     }
@@ -1147,9 +1160,12 @@ bool createWindows() {
     bool ok = true;
     auto add = [&](HWND h, int id, const wchar_t *title, const wchar_t *cls = L"BUTTON",
                    DWORD style = BS_OWNERDRAW) {
-        if (!CreateWindowExW(0, cls, title, WS_CHILD | WS_VISIBLE | WS_TABSTOP | style, 0, 0, 1, 1, h,
-                             HMENU(INT_PTR(id)), wc.hInstance, nullptr))
+        HWND child = CreateWindowExW(0, cls, title, WS_CHILD | WS_VISIBLE | WS_TABSTOP | style, 0, 0, 1, 1, h,
+                                     HMENU(INT_PTR(id)), wc.hInstance, nullptr);
+        if (!child)
             ok = false;
+        else if (wcscmp(cls, L"BUTTON") == 0)
+            SetWindowSubclass(child, skin::track, 1, 0);
     };
     DWORD multi = ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN | WS_VSCROLL;
     add(board, Note, L"", L"EDIT", multi);
@@ -1166,7 +1182,7 @@ bool createWindows() {
     add(board, Talk, L"说句话");
     add(board, Agenda, L"今日安排");
     add(board, Archive, L"搜档案");
-    add(board, Query, L"", L"EDIT", ES_AUTOHSCROLL | WS_BORDER);
+    add(board, Query, L"", L"EDIT", ES_AUTOHSCROLL);
     SendMessageW(item(Query), EM_SETCUEBANNER, TRUE, LPARAM(L"搜索文字、日期或对白"));
     add(board, Month, L"", L"COMBOBOX", CBS_DROPDOWNLIST | WS_VSCROLL);
     add(board, PreviousDay, L"‹ 上一天");
@@ -1192,6 +1208,9 @@ bool createWindows() {
     add(alert, Finish, L"完成");
     if (!ok)
         return false;
+    SetWindowSubclass(item(List), skin::checks, 1, 0);
+    for (auto id : {Note, Body, Input})
+        SetWindowSubclass(item(id), skin::scrollWhenNeeded, 1, 0);
     SendMessageW(item(Note), EM_SETLIMITTEXT, 0, 0);
     SendMessageW(item(Input), EM_SETLIMITTEXT, 0, 0);
     DateTime_SetFormat(item(Date), L"yyyy-MM-dd   HH:mm");

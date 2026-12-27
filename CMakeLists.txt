@@ -9,6 +9,7 @@ target_compile_features(REIsaid PRIVATE cxx_std_20)
 target_compile_definitions(REIsaid PRIVATE UNICODE _UNICODE _WIN32_WINNT=0x0A00 NOMINMAX)
 if(MSVC)
   target_compile_options(REIsaid PRIVATE /utf-8 /EHsc /W4)
+  target_link_options(REIsaid PRIVATE /MANIFEST:NO) # portraits.rc already embeds the application manifest
 else()
   target_link_options(REIsaid PRIVATE -municode -static)
 endif()
