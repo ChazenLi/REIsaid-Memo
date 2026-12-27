@@ -181,6 +181,10 @@ void preview() {
         setPage(true);
         loadDay(dayOf(sampleTime));
         snapshot(board, "timeline.png");
+        reviewing = true;
+        layout(board);
+        loadDay(dayOf(sampleTime));
+        snapshot(board,"review.png");
         setPage(false);
         setMode(false);
         SetWindowTextW(item(Input), L"会前把修改稿发给大家");

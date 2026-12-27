@@ -1,5 +1,6 @@
 // Drive only the dialogs owned by the test windows on this UI thread.
 bool viewedWhileWriting = false;
+#include "memo_checks.hpp"
 void CALLBACK answerMemoDialog(HWND, UINT, UINT_PTR timer, DWORD) {
     HWND dialog = nullptr;
     EnumThreadWindows(GetCurrentThreadId(), [](HWND h, LPARAM p) -> BOOL {
@@ -678,6 +679,7 @@ int checks(W args) {
                 ShowWindow(board, SW_HIDE);
             }
             KillTimer(board, clockTimer);
+            checkRoutines(check);
             ShowWindow(bar, SW_HIDE);
             book = {};
             brief = {};

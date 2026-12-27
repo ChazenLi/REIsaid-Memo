@@ -41,7 +41,7 @@ Brief summarize(const Book &b, time_t now) {
         });
     set<W> active;
     for (auto &e : b.journal)
-        if (e.action != L"提醒")
+        if (!passive(e.action))
             active.insert(e.when.substr(0, 10));
     result.activeToday = active.contains(result.day);
     if (!result.activeToday)

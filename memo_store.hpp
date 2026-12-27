@@ -13,13 +13,16 @@ struct Task {
     inline static uint64_t serial = 0;
     uint64_t id = ++serial;
     bool announced = false;
-    W createdDay{}; // Unknown on older tasks; don't infer it from potentially duplicate titles.
+    W createdDay{};       // Unknown on older tasks; don't infer it from potentially duplicate titles.
+    int repeat = 0;       // -1 Monday–Friday, 0 once, 1..365 calendar days.
+    time_t scheduled = 0; // Original occurrence, unchanged by snooze.
 };
 struct Draft {
     W text;
     bool task;
     int index;
     time_t due;
+    W repeatText{};
 };
 struct Entry {
     W when, action, text, reply;
@@ -30,7 +33,9 @@ struct Book {
     optional<Draft> recovery;
     vector<Entry> journal;
     W morningDay;
-    time_t lastActive = 0;
+    time_t lastActive = 0, focusUntil = 0;
+    W reviewDay;
+    bool focusReady = false, bubbles = true, eveningReview = true, autoBackup = true;
     bool top = false;
     int x = CW_USEDEFAULT, y = CW_USEDEFAULT;
 
@@ -82,9 +87,21 @@ W stamp(time_t value) {
 W dayOf(time_t t) {
     return stamp(t).substr(0, 10);
 }
+bool passive(const W &action) {
+    return action == L"提醒" || action == L"专注结束";
+}
+W repeatLabel(int days) {
+    if (days == -1)
+        return L"工作日";
+    if (days == 1)
+        return L"每天";
+    if (days == 7)
+        return L"每周";
+    return days ? L"每 " + to_wstring(days) + L" 天" : L"不重复";
+}
 void record(Book &b, const W &action, const W &text, const string &scene = {}, time_t at = time(nullptr)) {
     W when = stamp(at);
-    if (action != L"提醒")
+    if (!passive(action))
         b.lastActive = at;
     // Repeated typing updates the day's one manual snapshot, never a log of keystrokes.
     if (action == L"便签快照") {
@@ -97,7 +114,8 @@ void record(Book &b, const W &action, const W &text, const string &scene = {}, t
     b.journal.push_back({when, action, text, scene.empty() ? W{} : rei::say(scene, b.journal.size())});
 }
 W taskText(const Task &t) {
-    return t.title + (t.due ? L"\r\n提醒时间  " + stamp(t.due) : W{});
+    return t.title + (t.due ? L"\r\n提醒时间  " + stamp(t.due) : W{}) +
+           (t.repeat ? L"  ·  " + repeatLabel(t.repeat) : W{});
 }
 Book readBook() {
     auto path = home / L"memo.json";
@@ -106,13 +124,21 @@ Book readBook() {
         return b;
     ifstream f(path, ios::binary);
     auto j = J::parse(f);
-    if ((j.at("version") != 1 && j.at("version") != 2) || !j.at("tasks").is_array())
+    if ((j.at("version") != 1 && j.at("version") != 2 && j.at("version") != 3) || !j.at("tasks").is_array())
         throw runtime_error("memo format");
     b.note = wide(j.at("note"));
     b.morningDay = wide(j.value("morningDay", string{}));
     b.lastActive = j.value("lastActive", time_t{});
     if (b.lastActive < 0 || (b.lastActive && !localTime(b.lastActive).wYear))
         throw runtime_error("memo activity");
+    b.focusUntil = j.value("focusUntil", time_t{});
+    b.focusReady = j.value("focusReady", false);
+    b.reviewDay = wide(j.value("reviewDay", string{}));
+    b.bubbles = j.value("bubbles", true);
+    b.eveningReview = j.value("eveningReview", true);
+    b.autoBackup = j.value("autoBackup", true);
+    if (b.focusUntil < 0 || (b.focusUntil && (!localTime(b.focusUntil).wYear || b.focusReady)))
+        throw runtime_error("focus timer");
     b.top = j.at("top");
     b.x = j.at("x");
     b.y = j.at("y");
@@ -123,9 +149,14 @@ Book readBook() {
             throw runtime_error("memo task");
         task.announced = r.value("announced", false);
         task.createdDay = wide(r.value("createdDay", string{}));
+        task.repeat = r.value("repeat", 0);
+        task.scheduled = r.value("scheduled", task.due);
+        if (task.repeat < -1 || task.repeat > 365 ||
+            (task.repeat && (!task.due || task.scheduled <= 0 || !localTime(task.scheduled).wYear)))
+            throw runtime_error("memo recurrence");
         b.tasks.push_back(std::move(task));
     }
-    if (j.at("version") == 2) {
+    if (j.at("version") != 1) {
         if (!j.at("journal").is_array())
             throw runtime_error("memo journal");
         for (const auto &row : j.at("journal")) {
@@ -144,13 +175,20 @@ Book readBook() {
         if (draft.index < -1 || draft.index >= int(b.tasks.size()) || (draft.index >= 0 && !draft.task) ||
             draft.due < 0 || (draft.due && !localTime(draft.due).wYear))
             throw runtime_error("memo draft");
+        draft.repeatText = wide(d.value("repeatText", string{}));
         b.recovery = std::move(draft);
     }
     return b;
 }
 bool writeBook(const Book &b) {
     try {
-        J j = {{"version", 2},
+        J j = {{"version", 3},
+               {"focusUntil", b.focusUntil},
+               {"focusReady", b.focusReady},
+               {"reviewDay", utf(b.reviewDay)},
+               {"bubbles", b.bubbles},
+               {"eveningReview", b.eveningReview},
+               {"autoBackup", b.autoBackup},
                {"note", utf(b.note)},
                {"top", b.top},
                {"x", b.x},
@@ -168,12 +206,15 @@ bool writeBook(const Book &b) {
             j["tasks"].push_back({{"title", utf(t.title)},
                                   {"due", t.due},
                                   {"done", t.done},
+                                  {"repeat", t.repeat},
+                                  {"scheduled", t.scheduled ? t.scheduled : t.due},
                                   {"createdDay", utf(t.createdDay)},
                                   {"announced", t.announced},
                                   {"acknowledged", t.acknowledged}});
         if (auto &draft = b.recovery)
             j["draft"] = {{"text", utf(draft->text)},
                           {"task", draft->task},
+                          {"repeatText", utf(draft->repeatText)},
                           {"index", draft->index},
                           {"due", draft->due}};
         fs::create_directories(home);

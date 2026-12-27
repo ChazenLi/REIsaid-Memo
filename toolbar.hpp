@@ -18,7 +18,7 @@ void paintBar(Glass &g, int hot = 0, bool open = true, bool left = true, W path 
               bool enabled = true) {
     float x = open && left ? wing : 0;
     float t = left ? 0 : ballSize();
-    bool error = state == State::Failed;
+    bool error = translationTools && state == State::Failed;
     const auto halo = hud::now();
     g.d->Clear(ColorF(navy));
     if (cfg.frame) album::paint(g, x, float(ballSize()), halo, hot == 1);
@@ -47,16 +47,17 @@ void paintBar(Glass &g, int hot = 0, bool open = true, bool left = true, W path 
         msg = cfg.automatic ? name + L" · 已排除" : L"全局划词已暂停";
     if (!translationTools) {
         msg = memo::ringing >= 0 ? memo::alertLine : memo::voice(time(nullptr));
-        if (cfg.automatic) msg = L"自动划词已开启  ·  双击查看待办";
+        if (memo::ringing < 0 && (memo::book.focusUntil || memo::book.focusReady))
+            msg = memo::focusLabel(memo::book, time(nullptr));
     }
 
-    if (!detail.empty() && (error || hud::active(state) || (translationTools && enabled && path == lastPath)))
+    if (translationTools && !detail.empty() && (error || hud::active(state) || (enabled && path == lastPath)))
         msg = detail;
     g.dot(t + 15, 15, 4, 4, error ? halo.light : memo::ringing >= 0 ? signal : ice, 1.3f);
     g.text(msg, t + 25, 6, 203, 12, error ? 0xffddd8 : paper, true);
     hud::rail(g, t + 231, 8, 40, halo);
     g.box(t + 277, 6, 82, 17, 5, hot == SwitchTools ? soft : navy);
-    g.text(translationTools ? L"‹  返回便签" : L"翻译工具  ›", t + 277, 6, 82, 12,
+    g.text(translationTools ? L"‹  返回便签" : cfg.automatic ? L"翻译 · 自动开" : L"翻译工具  ›", t + 277, 6, 82, 12,
            hot == SwitchTools ? navy : paper, true, true);
     if (!translationTools) {
         W labels[] = {L"悬浮速记", L"＋ 新建待办", L"桌面便签"};
@@ -219,6 +220,9 @@ LRESULT CALLBACK barProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         SetTimer(h, 8, 320, nullptr);
         InvalidateRect(h, nullptr, FALSE);
         return 0;
+    case WM_WINDOWPOSCHANGED:
+        if (memo::bubble && IsWindowVisible(memo::bubble)) memo::placeBubble();
+        break;
     case WM_SHOWWINDOW:
         if (!w) cancelClick();
         hud::schedule(w != 0);

@@ -529,6 +529,15 @@ void menu() {
     AppendMenuW(m, MF_STRING, 11, L"悬浮速记\tAlt+N");
     AppendMenuW(m, MF_STRING, 12, L"新建待办…");
     AppendMenuW(m, MF_STRING, 13, L"每日时间线");
+    memo::appendTools(m);
+    AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
+    auto translation = CreatePopupMenu();
+    AppendMenuW(translation, MF_STRING | (cfg.automatic ? MF_CHECKED : 0), 9, L"全局自动划词\tAlt+P");
+    AppendMenuW(translation, MF_STRING, 1, L"翻译模型设置");
+    AppendMenuW(translation, MF_STRING, 2, L"截图翻译\tAlt+S");
+    AppendMenuW(translation, MF_STRING, 7, L"打开整图翻译或解读…");
+    AppendMenuW(translation, MF_STRING, 3, L"关闭译窗\tAlt+X");
+    AppendMenuW(m, MF_POPUP, UINT_PTR(translation), cfg.automatic ? L"翻译工具 · 自动划词已开" : L"翻译工具");
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
     auto frame = CreatePopupMenu();
     const wchar_t *sizes[] = {L"悬浮球", L"小相框", L"中相框", L"大相框", L"特大相框"};
@@ -563,11 +572,6 @@ void menu() {
     AppendMenuW(m, MF_STRING | (cfg.motion ? MF_CHECKED : 0), 8, L"光环与对话动效");
     AppendMenuW(m, MF_STRING, 5, barWanted ? L"隐藏悬浮窗" : L"显示悬浮窗");
     AppendMenuW(m, MF_STRING, 6, L"移回屏幕右下方");
-    AppendMenuW(m, MF_STRING | (cfg.automatic ? MF_CHECKED : 0), 9, L"全局自动划词\tAlt+P");
-    AppendMenuW(m, MF_STRING, 1, L"模型设置");
-    AppendMenuW(m, MF_STRING, 2, L"截图翻译\tAlt+S");
-    AppendMenuW(m, MF_STRING, 7, L"打开整图翻译或解读…");
-    AppendMenuW(m, MF_STRING, 3, L"关闭译窗\tAlt+X");
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(m, MF_STRING, 4, L"退出零语");
     POINT p;
@@ -575,6 +579,7 @@ void menu() {
     SetForegroundWindow(mainWin);
     int choice = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, p.x, p.y, 0, mainWin, nullptr);
     DestroyMenu(m);
+    if (choice >= memo::Focus && choice <= memo::OpenBackups) { memo::toolCommand(choice); return; }
     if (choice == 10) memo::showBoard();
     if (choice == 11) memo::quickNote();
     if (choice == 12) memo::compose(true);
@@ -827,7 +832,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR cmd, int) {
     if (!test) {
         HANDLE instance = CreateMutexW(nullptr, FALSE, L"Local\\REIsaid.Memo.v1");
         if (!instance || GetLastError() == ERROR_ALREADY_EXISTS) {
-            PostMessageW(FindWindowW(L"REIsaid.Memo.Main", nullptr), TRAY, 1, WM_LBUTTONDBLCLK);
+            if (args != L"--startup") PostMessageW(FindWindowW(L"REIsaid.Memo.Main", nullptr), TRAY, 1, WM_LBUTTONDBLCLK);
             return 0;
         }
     }
@@ -916,7 +921,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR cmd, int) {
     }
     if (test)
         return checks(args);
-    if (!memo::start()) return 4;
+    if (!memo::start(args == L"--startup")) return 4;
     reportState(State::Ready);
     DragAcceptFiles(bar, TRUE);
     placeBar();

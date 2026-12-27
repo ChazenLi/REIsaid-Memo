@@ -1,6 +1,5 @@
 #pragma once
-#include "memo_companion.hpp"
-#include "memo_journal.hpp"
+#include "memo_routine.hpp"
 #include <commctrl.h>
 
 namespace memo {
@@ -30,7 +29,11 @@ enum Id {
     Entries,
     Body,
     ExportDay,
-    Agenda
+    Agenda,
+    Archive,
+    Query,
+    Month,
+    Repeat
 };
 constexpr int width = 376, boardHeight = 522, composeHeight = 268, alertHeight = 190;
 constexpr unsigned background = 0xeff5fe, ink = 0x14315c, muted = 0x506987;
@@ -40,6 +43,16 @@ Book book;
 bool failed = false, dirty = false, changing = false, taskMode = false;
 int editing = -1, ringing = -1;
 time_t initialDue = 0;
+W initialRepeat;
+bool searching = false, reviewing = false;
+ULONGLONG backupAfter = 0;
+bool backupAll = true, backupError = false;
+extern HWND bubble;
+void actionReply(const W &line, Reply kind);
+void queueBackup() {
+    if (book.autoBackup && !backupAfter)
+        backupAfter = GetTickCount64() + 5000;
+}
 W alertLine, todayKey;
 HFONT typeface[3]{};
 Brief brief;
@@ -54,10 +67,15 @@ void redrawFaces() {
 
 bool owns(HWND h) {
     auto root = GetAncestor(h, GA_ROOT);
-    return root && (root == board || root == editor || root == alert);
+    return root && (root == board || root == editor || root == alert || root == bubble);
 }
 HWND item(int id) {
-    return GetDlgItem(id >= Timeline ? board : id >= Later ? alert : id >= Input ? editor : board, id);
+    return GetDlgItem(id == Repeat     ? editor
+                      : id >= Timeline ? board
+                      : id >= Later    ? alert
+                      : id >= Input    ? editor
+                                       : board,
+                      id);
 }
 W textOf(HWND h) {
     W s(GetWindowTextLengthW(h) + 1, 0);
@@ -96,7 +114,10 @@ void layout(HWND h) {
         move(NextDay, 284, 100, 76, 29);
         move(Entries, 22, 147, 332, 176);
         SendMessageW(item(Entries), LB_SETITEMHEIGHT, 0, scale(h, 44));
-        move(Body, 26, 348, 324, 109);
+        move(Body, 26, reviewing ? 152 : 348, 324, reviewing ? 305 : 109);
+        move(Archive, 129, 476, 89, 32);
+        move(Query, 148, 103, 210, 26);
+        move(Month, 16, 101, 123, 210);
         move(Today, 16, 476, 106, 32);
         move(ExportDay, 225, 476, 135, 32);
         move(Pin, 230, 13, 84, 30);
@@ -115,6 +136,7 @@ void layout(HWND h) {
         move(Hide, 322, 13, 38, 30);
         move(Input, 26, 79, 324, 59);
         move(Date, 74, 156, 286, 28);
+        move(Repeat, 74, 229, 164, 190);
         move(Submit, 246, 190, 114, 32);
     } else {
         move(Later, 16, 108, 118, 32);
@@ -174,6 +196,7 @@ bool flush() {
         InvalidateRect(board, nullptr, FALSE);
         return false;
     }
+    queueBackup();
     failed = dirty = false;
     if (!brief.activeToday && !book.journal.empty() && book.journal.back().when.starts_with(brief.day))
         syncBrief(time(nullptr));
@@ -208,6 +231,7 @@ bool commit(Book candidate, HWND owner) {
         return false;
     }
     book = std::move(candidate);
+    queueBackup();
     syncBrief(time(nullptr));
     failed = dirty = false;
     KillTimer(board, saveTimer);
@@ -230,11 +254,31 @@ void entryDetail() {
 void loadDay(W day) {
     journalDay = std::move(day);
     HWND list = item(Entries);
+    ShowWindow(item(Query), searching ? SW_SHOWNA : SW_HIDE);
+    ShowWindow(item(Month), searching ? SW_SHOWNA : SW_HIDE);
+    for (auto id : {PreviousDay, NextDay})
+        ShowWindow(item(id), searching || reviewing ? SW_HIDE : SW_SHOWNA);
+    SetWindowTextW(item(Archive), searching ? L"退出搜索" : L"搜档案");
+    SetWindowTextW(item(ExportDay), searching   ? L"打开选中日期"
+                                    : reviewing ? L"导出回顾 MD"
+                                                : L"导出当日 MD");
+    SetWindowTextW(item(Today), reviewing ? L"今日时间线" : L"回到今天");
+    if (reviewing) {
+        ShowWindow(list, SW_HIDE);
+        ShowWindow(item(Body), SW_SHOWNA);
+        EnableWindow(item(Today), TRUE);
+        EnableWindow(item(ExportDay), TRUE);
+        SetWindowTextW(item(Body), reviewOf(book, journalDay).text.c_str());
+        InvalidateRect(board, nullptr, FALSE);
+        return;
+    }
+    W query = searching ? trim(textOf(item(Query))) : W{};
+    W month = searching && SendMessageW(item(Month), CB_GETCURSEL, 0, 0) > 0 ? textOf(item(Month)) : W{};
     SendMessageW(list, LB_RESETCONTENT, 0, 0);
     int last = -1;
     for (size_t i = 0; i < book.journal.size(); ++i) {
         auto &entry = book.journal[i];
-        if (!entry.when.starts_with(journalDay))
+        if (searching ? !matchesEntry(entry, month, query) : !entry.when.starts_with(journalDay))
             continue;
         last = int(SendMessageW(list, LB_ADDSTRING, 0, LPARAM(entry.action.c_str())));
         if (last >= 0)
@@ -244,7 +288,7 @@ void loadDay(W day) {
     auto today = dayOf(time(nullptr));
     EnableWindow(item(PreviousDay), !adjacentDay(book, journalDay, -1, today).empty());
     EnableWindow(item(NextDay), !adjacentDay(book, journalDay, 1, today).empty());
-    EnableWindow(item(Today), today != journalDay);
+    EnableWindow(item(Today), searching || today != journalDay);
     EnableWindow(item(ExportDay), last >= 0);
     for (auto id : {Entries, Body})
         ShowWindow(item(id), last >= 0 ? SW_SHOWNA : SW_HIDE);
@@ -253,9 +297,16 @@ void loadDay(W day) {
 }
 void setPage(bool history) {
     historyOpen = history;
+    if (reviewing) {
+        reviewing = false;
+        layout(board);
+    }
+    searching = false;
+    ShowWindow(item(Month), SW_HIDE);
+    ShowWindow(item(Query), SW_HIDE);
     for (auto id : {Note, Quick, Add, List, Toggle, Edit, Remove, Talk, Agenda})
         ShowWindow(item(id), history || (id == List && book.tasks.empty()) ? SW_HIDE : SW_SHOWNA);
-    for (auto id : {PreviousDay, NextDay, Today, Entries, Body, ExportDay})
+    for (auto id : {PreviousDay, NextDay, Today, Entries, Body, ExportDay, Archive})
         ShowWindow(item(id), history ? SW_SHOWNA : SW_HIDE);
     SetWindowTextW(item(Timeline), history ? L"回便签" : L"时间线");
     if (history)
@@ -272,6 +323,45 @@ void showBoard(bool history = false) {
     ShowWindow(board, SW_SHOW);
     SetForegroundWindow(board);
     SetFocus(history ? item(Timeline) : item(Note));
+}
+void openReview() {
+    showBoard(true);
+    reviewing = true;
+    layout(board);
+    loadDay(dayOf(time(nullptr)));
+    SetFocus(item(Body));
+}
+void openSearch() {
+    showBoard(true);
+    auto combo = item(Month);
+    SendMessageW(combo, CB_RESETCONTENT, 0, 0);
+    SendMessageW(combo, CB_ADDSTRING, 0, LPARAM(L"全部月份"));
+    set<W, greater<W>> months;
+    for (auto &e : book.journal)
+        months.insert(e.when.substr(0, 7));
+    for (auto &month : months)
+        SendMessageW(combo, CB_ADDSTRING, 0, LPARAM(month.c_str()));
+    SendMessageW(combo, CB_SETCURSEL, 0, 0);
+    SetWindowTextW(item(Query), L"");
+    searching = true;
+    loadDay(journalDay);
+    SetFocus(item(Query));
+}
+void openResult() {
+    auto list = item(Entries);
+    auto row = SendMessageW(list, LB_GETCURSEL, 0, 0);
+    auto i = size_t(SendMessageW(list, LB_GETITEMDATA, row, 0));
+    if (i >= book.journal.size())
+        return;
+    searching = false;
+    loadDay(book.journal[i].when.substr(0, 10));
+    for (int n = 0; n < SendMessageW(list, LB_GETCOUNT, 0, 0); ++n)
+        if (size_t(SendMessageW(list, LB_GETITEMDATA, n, 0)) == i) {
+            SendMessageW(list, LB_SETCURSEL, n, 0);
+            break;
+        }
+    entryDetail();
+    SetFocus(list);
 }
 void talk(int choice) {
     static const wchar_t *prompts[] = {L"有点累了。", L"从哪里开始呢？", L"陪我一会儿。",
@@ -291,8 +381,7 @@ void talk(int choice) {
     Book next = book;
     record(next, L"对话", prompts[choice - 1], keys[choice - 1]);
     if (commit(std::move(next), board)) {
-        respond(book.journal.back().reply);
-        redrawFaces();
+        actionReply(book.journal.back().reply, Reply::Action);
     }
 }
 void actions() {
@@ -362,6 +451,8 @@ void checkDue() {
     if (ringing < 0)
         return;
     auto &t = book.tasks[ringing];
+    ShowWindow(bubble, SW_HIDE);
+    SetWindowTextW(item(Ack), t.repeat ? L"跳过本次" : L"知道了");
     if (!t.announced) {
         t.announced = true;
         record(book, L"提醒", taskText(t), time(nullptr) - t.due > 60 ? "overdue" : "remind");
@@ -388,8 +479,12 @@ void updateTasks(int index) {
     if (historyOpen)
         loadDay(journalDay);
 }
+} // namespace memo
+#include "memo_extras.hpp"
+namespace memo {
 void setMode(bool task) {
     taskMode = task;
+    ShowWindow(item(Repeat), task ? SW_SHOWNA : SW_HIDE);
     ShowWindow(item(Date), task ? SW_SHOWNA : SW_HIDE);
     ShowWindow(item(Mode), editing >= 0 ? SW_HIDE : SW_SHOWNA);
     SetWindowTextW(item(Mode), task ? L"改为速记" : L"改为待办");
@@ -412,7 +507,7 @@ void setTime(time_t due) {
 bool hasDraft() {
     if (!IsWindowVisible(editor))
         return false;
-    return (taskMode && chosenTime() != initialDue) ||
+    return (taskMode && (chosenTime() != initialDue || textOf(item(Repeat)) != initialRepeat)) ||
            textOf(item(Input)) != (editing < 0 ? W{} : book.tasks[editing].title);
 }
 void compose(bool task, int index = -1, const Draft *restore = nullptr) {
@@ -420,6 +515,9 @@ void compose(bool task, int index = -1, const Draft *restore = nullptr) {
         editing = index;
         setTime(index < 0 ? time(nullptr) + 1800 : book.tasks[index].due);
         initialDue = chosenTime();
+        initialRepeat = repeatLabel(index < 0 ? 0 : book.tasks[index].repeat);
+        SetWindowTextW(item(Repeat), restore && !restore->repeatText.empty() ? restore->repeatText.c_str()
+                                                                             : initialRepeat.c_str());
         if (restore && task) {
             setTime(restore->due);
             if (index < 0 && restore->text.empty())
@@ -446,11 +544,14 @@ bool checkpoint() {
     if (!hasDraft())
         return flush();
     Draft draft{textOf(item(Input)), taskMode, editing, taskMode ? chosenTime() : 0};
+    if (taskMode)
+        draft.repeatText = textOf(item(Repeat));
     if (draft.due < 0)
         return false;
     book.recovery = std::move(draft);
     if (!writeBook(book))
         return false;
+    queueBackup();
     KillTimer(board, saveTimer);
     failed = dirty = false;
     return true;
@@ -474,8 +575,14 @@ bool closeEditor() {
 bool canExit() {
     if (!closeEditor())
         return false;
-    if (flush())
+    if (flush()) {
+        if (book.autoBackup && backupAfter && !makeBackup(backupAll)) {
+            if (MessageBoxW(mainWin, L"便签已保存，但备份失败。仍要退出吗？", L"零语 Memo",
+                            MB_YESNO | MB_DEFBUTTON2) != IDYES)
+                return false;
+        }
         return true;
+    }
     showBoard();
     MessageBoxW(board, L"便签尚未保存，已取消退出。请检查磁盘空间或复制内容备份。", L"零语 Memo",
                 MB_ICONERROR);
@@ -493,6 +600,17 @@ void submit() {
         text = trim(text);
         time_t due = chosenTime();
         bool same = i >= 0 && due && due / 60 == next.tasks[i].due / 60;
+        int repeat = parseRepeat(textOf(item(Repeat)));
+        if (repeat < -1 || (repeat && !due)) {
+            MessageBoxW(editor, L"请勾选提醒时间。重复可选每天、每周、工作日，或直接输入 1–365 的天数。",
+                        L"零语 Memo", MB_ICONINFORMATION);
+            return;
+        }
+        if (repeat == -1 && due > 0 && (!same || next.tasks[i].repeat != -1) &&
+            (localTime(due).wDayOfWeek == 0 || localTime(due).wDayOfWeek == 6)) {
+            MessageBoxW(editor, L"请将工作日的首次提醒设在周一至周五。", L"零语 Memo", MB_ICONINFORMATION);
+            return;
+        }
         if (due < 0 || (due && !same && due <= time(nullptr))) {
             MessageBoxW(editor, L"请选择未来的提醒时间，或取消日期前的勾选。", L"零语 Memo",
                         MB_ICONINFORMATION);
@@ -513,7 +631,11 @@ void submit() {
                 // Only an explicit reopen may undo completion in another window.
             }
         }
-        if (creating || next.tasks[i].title != book.tasks[i].title || next.tasks[i].due != book.tasks[i].due)
+        if (!same || next.tasks[i].repeat != repeat)
+            next.tasks[i].scheduled = due;
+        next.tasks[i].repeat = repeat;
+        if (creating || next.tasks[i].title != book.tasks[i].title ||
+            next.tasks[i].due != book.tasks[i].due || repeat != book.tasks[i].repeat)
             record(next, creating ? L"新建" : L"修改", taskText(next.tasks[i]),
                    creating ? "created" : "changed");
     } else {
@@ -525,7 +647,7 @@ void submit() {
     if (!commit(std::move(next), editor))
         return;
     if (fresh)
-        respond(book.journal.back().reply);
+        actionReply(book.journal.back().reply);
     ShowWindow(editor, SW_HIDE);
     editing = -1;
     if (taskMode)
@@ -563,6 +685,7 @@ void changeTask(int id) {
             return;
     }
     Book next = book;
+    bool rolled = false;
     auto &t = next.tasks[i];
     if (id == Remove) {
         record(next, L"删除", t.title, "remove");
@@ -575,6 +698,15 @@ void changeTask(int id) {
         record(next, L"推迟", taskText(t), "later");
         if (next.recovery && next.recovery->index == i && next.recovery->due == initialDue)
             next.recovery->due = t.due / 60 * 60;
+    } else if (t.repeat && !t.done) {
+        if (!advanceOccurrence(next, i, id == Ack, time(nullptr))) {
+            MessageBoxW(reminder ? alert : board, L"无法计算下一次日期，请先修改重复设置。", L"零语 Memo",
+                        MB_ICONERROR);
+            return;
+        }
+        rolled = true;
+        if (next.recovery && next.recovery->index == i && next.recovery->due == initialDue)
+            next.recovery->due = t.due;
     } else if (id == Ack) {
         t.acknowledged = true;
         record(next, L"已读", t.title, "ack");
@@ -590,15 +722,16 @@ void changeTask(int id) {
     if (!commit(std::move(next), reminder ? alert : board))
         return;
     const bool allDone = book.journal.back().action == L"完成" && pendingCount() == 0;
-    respond(book.journal.back().reply, allDone ? Reply::Cleared : Reply::Action);
+    W savedReply = book.journal.back().reply;
     if (id == Remove && editing > i)
         --editing;
-    if (id == Later && editing == i) {
+    if ((id == Later || rolled) && editing == i) {
         if (chosenTime() == initialDue)
             setTime(book.tasks[i].due);
         initialDue = book.tasks[i].due / 60 * 60;
     }
     updateTasks(reminder ? selection() : i);
+    actionReply(savedReply, allDone ? Reply::Cleared : Reply::Action);
 }
 
 void paint(HWND h, HDC dc) {
@@ -610,7 +743,10 @@ void paint(HWND h, HDC dc) {
         if (h != board)
             g.rail(151, 22, h == alert ? 44 : 60);
         g.logo(14, 9, 38, false, ice, currentPortrait());
-        W title = h == board     ? (historyOpen ? L"每日记录" : L"桌面便签")
+        W title = h == board     ? (reviewing     ? L"睡前回顾"
+                                    : searching   ? L"记忆档案"
+                                    : historyOpen ? L"每日记录"
+                                                  : L"桌面便签")
                   : h == alert   ? L"到点提醒"
                   : editing >= 0 ? L"编辑待办"
                   : taskMode     ? L"新建待办"
@@ -622,21 +758,34 @@ void paint(HWND h, HDC dc) {
         if (h == board && historyOpen)
             line = rei::say(SendMessageW(item(Entries), LB_GETCOUNT, 0, 0) ? "history" : "empty",
                             book.journal.size());
+        if (h == board && searching)
+            line = L"按月份或关键词查找。双击打开当天。";
+        if (h == board && reviewing)
+            line = rei::say("review", book.journal.size());
+        if (h == board && backupError)
+            line = L"备份失败。请检查陪伴设置。";
         g.text(L"绫波丽", 17, 67, 48, 13, blue, true);
         if (h == board && dirty)
             line = failed ? L"保存失败。稍后再试。" : L"保存中…";
         g.text(line, 67, 67, h == board && !historyOpen ? 219 : 292, 12.5f,
                h == board && failed ? 0xac2d42 : ink);
         if (h == board && historyOpen) {
-            g.text(journalDay, 92, 101, 192, 17, ink, true, true);
+            if (reviewing) {
+                g.text(L"今天  /  " + journalDay, 16, 101, 344, 17, ink, true, true);
+                g.box(16, 141, 344, 325, 10, 0xffffff, 1, 0xd0def1);
+                return;
+            }
+            if (!searching)
+                g.text(journalDay, 92, 101, 192, 17, ink, true, true);
             g.box(16, 141, 344, 188, 10, 0xffffff, 1, 0xd0def1);
             g.box(16, 338, 344, 128, 10, 0xffffff, 1, 0xd0def1);
             int count = int(SendMessageW(item(Entries), LB_GETCOUNT, 0, 0));
             if (!count) {
-                g.text(L"当天没有记录", 16, 217, 344, 16, muted, true, true);
+                g.text(searching ? L"没有匹配的记录" : L"当天没有记录", 16, 217, 344, 16, muted, true, true);
                 g.text(L"速记和待办会按时间保存在这里。", 16, 389, 344, 13, muted, false, true);
             }
-            g.text(to_wstring(count) + L" 条", 122, 481, 103, 14, muted, false, true);
+            if (count)
+                g.text(to_wstring(count) + L" 条", 305, 67, 53, 12, muted, false, true);
             return;
         }
         g.d->SetTransform(Matrix3x2F::Translation(0, 36));
@@ -662,7 +811,10 @@ void paint(HWND h, HDC dc) {
                 g.text(L"提醒", 18, 160, 54, 14, ink, true);
             else
                 g.text(L"记录会另起一行，保留原有内容", 18, 161, 330, 13, muted);
-            g.text(L"Ctrl + Enter 保存   ·   Esc 取消", 18, 196, 222, 13, muted);
+            if (taskMode)
+                g.text(L"重复", 18, 197, 54, 14, ink, true);
+            else
+                g.text(L"Ctrl + Enter 保存   ·   Esc 取消", 18, 196, 222, 13, muted);
         } else if (ringing >= 0) {
             g.d->SetTransform(Matrix3x2F::Identity());
             auto &t = book.tasks[ringing];
@@ -698,7 +850,8 @@ void draw(const DRAWITEMSTRUCT &d) {
             g.stroke(56, 0, 56, 44, 0xbad1e9);
             g.dot(56, 14, 4, 4, color);
             g.text(e.when.substr(12), 5, 5, 47, 13, muted, true);
-            g.text(e.action, 70, 3, w - 76, 13, color, true);
+            g.text(searching ? e.when.substr(0, 10) + L"  ·  " + e.action : e.action, 70, 3, w - 76, 13,
+                   color, true);
             W brief = e.text.substr(0, e.text.find_first_of(L"\r\n"));
             g.text(brief, 70, 21, w - 76, 14, ink);
             return;
@@ -714,6 +867,8 @@ void draw(const DRAWITEMSTRUCT &d) {
             W status = t.done   ? L"已完成"
                        : !t.due ? L"无提醒"
                                 : (late ? L"已到期   " : L"提醒   ") + stamp(t.due);
+            if (t.repeat)
+                status += L"  ·  " + repeatLabel(t.repeat);
             g.text(status, 26, 21, w - 32, 12, late ? 0xb9323e : muted);
             return;
         }
@@ -747,8 +902,25 @@ void command(int id, int event) {
             welcome(time(nullptr));
         setPage(!historyOpen);
         break;
+    case Repeat:
+        if (event == CBN_CLOSEUP && SendMessageW(item(Repeat), CB_GETCURSEL, 0, 0) == 7) {
+            SetWindowTextW(item(Repeat), L"2");
+            SendMessageW(item(Repeat), CB_SETEDITSEL, 0, MAKELPARAM(0, -1));
+        }
+        break;
+    case Archive:
+        if (searching)
+            setPage(true);
+        else
+            openSearch();
+        break;
+    case Month:
+    case Query:
+        if (searching && (event == CBN_SELCHANGE || event == EN_CHANGE))
+            loadDay(journalDay);
+        break;
     case Today:
-        loadDay(dayOf(time(nullptr)));
+        setPage(true);
         break;
     case PreviousDay:
     case NextDay: {
@@ -758,10 +930,15 @@ void command(int id, int event) {
         break;
     }
     case ExportDay:
-        exportJournal(board, book, journalDay);
+        if (searching)
+            openResult();
+        else
+            exportJournal(board, book, journalDay, reviewing ? textOf(item(Body)) : W{});
         break;
     case Entries:
-        if (event == LBN_SELCHANGE)
+        if (searching && event == LBN_DBLCLK)
+            openResult();
+        else if (event == LBN_SELCHANGE)
             entryDetail();
         break;
     case Note:
@@ -892,6 +1069,7 @@ LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
                 if (historyOpen)
                     loadDay(journalDay == todayKey ? today : journalDay);
                 todayKey = today;
+                backupAll = true;
                 syncBrief(now);
                 InvalidateRect(item(List), nullptr, FALSE);
             }
@@ -900,6 +1078,7 @@ LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
                 redrawFaces();
             }
             checkDue();
+            routineTick(now);
         }
         return 0;
     case WM_QUERYENDSESSION:
@@ -920,8 +1099,16 @@ bool key(MSG &msg) {
         return false;
     auto root = GetAncestor(msg.hwnd, GA_ROOT);
     bool ctrl = GetKeyState(VK_CONTROL) < 0;
-    if (ctrl && msg.wParam == 'A' &&
-        (msg.hwnd == item(Note) || msg.hwnd == item(Input) || msg.hwnd == item(Body)))
+    if (ctrl && msg.wParam == 'F' && root == board)
+        openSearch();
+    else if (msg.wParam == VK_ESCAPE && (SendMessageW(item(Repeat), CB_GETDROPPEDSTATE, 0, 0) ||
+                                         SendMessageW(item(Month), CB_GETDROPPEDSTATE, 0, 0)))
+        return false;
+    else if (searching && msg.wParam == VK_RETURN && (msg.hwnd == item(Entries) || msg.hwnd == item(Query)))
+        openResult();
+    else if (ctrl && msg.wParam == 'A' &&
+             (msg.hwnd == item(Note) || msg.hwnd == item(Input) || msg.hwnd == item(Body) ||
+              msg.hwnd == item(Query)))
         SendMessageW(msg.hwnd, EM_SETSEL, 0, -1);
     else if (ctrl && msg.wParam == VK_RETURN && root == editor)
         submit();
@@ -955,7 +1142,7 @@ bool createWindows() {
     board = make(L"零语 Memo · 桌面便签");
     editor = make(L"零语 Memo · 速记与待办");
     alert = make(L"零语 Memo · 到点提醒");
-    if (!board || !editor || !alert)
+    if (!board || !editor || !alert || !createBubble())
         return false;
     bool ok = true;
     auto add = [&](HWND h, int id, const wchar_t *title, const wchar_t *cls = L"BUTTON",
@@ -978,6 +1165,10 @@ bool createWindows() {
     add(board, Timeline, L"时间线");
     add(board, Talk, L"说句话");
     add(board, Agenda, L"今日安排");
+    add(board, Archive, L"搜档案");
+    add(board, Query, L"", L"EDIT", ES_AUTOHSCROLL | WS_BORDER);
+    SendMessageW(item(Query), EM_SETCUEBANNER, TRUE, LPARAM(L"搜索文字、日期或对白"));
+    add(board, Month, L"", L"COMBOBOX", CBS_DROPDOWNLIST | WS_VSCROLL);
     add(board, PreviousDay, L"‹ 上一天");
     add(board, NextDay, L"下一天 ›");
     add(board, Today, L"回到今天");
@@ -989,6 +1180,11 @@ bool createWindows() {
     add(editor, Mode, L"改为待办");
     add(editor, Hide, L"×");
     add(editor, Date, L"", DATETIMEPICK_CLASSW, DTS_SHOWNONE);
+    add(editor, Repeat, L"", L"COMBOBOX", CBS_DROPDOWN | CBS_AUTOHSCROLL | WS_VSCROLL);
+    for (auto label :
+         {L"不重复", L"每天", L"每周", L"工作日", L"每 2 天", L"每 14 天", L"每 30 天", L"自填间隔 1–365 天"})
+        SendMessageW(item(Repeat), CB_ADDSTRING, 0, LPARAM(label));
+    SendMessageW(item(Repeat), CB_LIMITTEXT, 12, 0);
     add(editor, Submit, L"追加到便签");
     add(alert, Later, L"10 分钟后提醒");
     add(alert, ViewTask, L"查看");
@@ -1010,7 +1206,7 @@ bool createWindows() {
     setPage(false);
     return true;
 }
-bool start() {
+bool start(bool login = false) {
     try {
         book = readBook();
     } catch (...) {
@@ -1025,7 +1221,9 @@ bool start() {
         return false;
     }
     position(board, {book.x, book.y});
-    if (book.top)
+    if (GetFileAttributesW((home / L"memo.json").c_str()) != INVALID_FILE_ATTRIBUTES)
+        queueBackup();
+    if (book.top && !login)
         ShowWindow(board, SW_SHOWNOACTIVATE);
     if (auto &recovery = book.recovery) {
         compose(recovery->task, recovery->index, &*recovery);
