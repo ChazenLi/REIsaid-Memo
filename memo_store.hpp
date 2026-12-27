@@ -13,6 +13,7 @@ struct Task {
     inline static uint64_t serial = 0;
     uint64_t id = ++serial;
     bool announced = false;
+    W createdDay{}; // Unknown on older tasks; don't infer it from potentially duplicate titles.
 };
 struct Draft {
     W text;
@@ -28,6 +29,8 @@ struct Book {
     vector<Task> tasks;
     optional<Draft> recovery;
     vector<Entry> journal;
+    W morningDay;
+    time_t lastActive = 0;
     bool top = false;
     int x = CW_USEDEFAULT, y = CW_USEDEFAULT;
 
@@ -81,6 +84,8 @@ W dayOf(time_t t) {
 }
 void record(Book &b, const W &action, const W &text, const string &scene = {}, time_t at = time(nullptr)) {
     W when = stamp(at);
+    if (action != L"提醒")
+        b.lastActive = at;
     // Repeated typing updates the day's one manual snapshot, never a log of keystrokes.
     if (action == L"便签快照") {
         auto day = when.substr(0, 10);
@@ -104,6 +109,10 @@ Book readBook() {
     if ((j.at("version") != 1 && j.at("version") != 2) || !j.at("tasks").is_array())
         throw runtime_error("memo format");
     b.note = wide(j.at("note"));
+    b.morningDay = wide(j.value("morningDay", string{}));
+    b.lastActive = j.value("lastActive", time_t{});
+    if (b.lastActive < 0 || (b.lastActive && !localTime(b.lastActive).wYear))
+        throw runtime_error("memo activity");
     b.top = j.at("top");
     b.x = j.at("x");
     b.y = j.at("y");
@@ -113,6 +122,7 @@ Book readBook() {
         if (task.title.empty() || task.due < 0 || (task.due && !localTime(task.due).wYear))
             throw runtime_error("memo task");
         task.announced = r.value("announced", false);
+        task.createdDay = wide(r.value("createdDay", string{}));
         b.tasks.push_back(std::move(task));
     }
     if (j.at("version") == 2) {
@@ -140,8 +150,15 @@ Book readBook() {
 }
 bool writeBook(const Book &b) {
     try {
-        J j = {{"version", 2}, {"note", utf(b.note)}, {"top", b.top},         {"x", b.x},
-               {"y", b.y},     {"tasks", J::array()}, {"journal", J::array()}};
+        J j = {{"version", 2},
+               {"note", utf(b.note)},
+               {"top", b.top},
+               {"x", b.x},
+               {"morningDay", utf(b.morningDay)},
+               {"lastActive", b.lastActive},
+               {"y", b.y},
+               {"tasks", J::array()},
+               {"journal", J::array()}};
         for (const auto &e : b.journal)
             j["journal"].push_back({{"when", utf(e.when)},
                                     {"action", utf(e.action)},
@@ -151,6 +168,7 @@ bool writeBook(const Book &b) {
             j["tasks"].push_back({{"title", utf(t.title)},
                                   {"due", t.due},
                                   {"done", t.done},
+                                  {"createdDay", utf(t.createdDay)},
                                   {"announced", t.announced},
                                   {"acknowledged", t.acknowledged}});
         if (auto &draft = b.recovery)

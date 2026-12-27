@@ -115,12 +115,12 @@ struct Glass {
         poly({{0, 0}, {w * .63f, 0}, {w * .52f, 61}, {0, 61}}, 0x1e58ad);
         rail(272, 26, 140);
     }
-    void logo(float x, float y, float s, bool hot = false, unsigned accent = ice) {
+    void logo(float x, float y, float s, bool hot = false, unsigned accent = ice, int portrait = cfg.portrait) {
         float radius = s * .5f, cx = x + radius, cy = y + radius;
         dot(cx, cy, radius, radius, outline);
         dot(cx, cy, s * .481f, s * .481f, hot ? 0xffffff : accent);
         dot(cx, cy, s * .453f, s * .453f, outline);
-        auto pixels = portraitPixels(cfg.portrait);
+        auto pixels = portraitPixels(portrait);
         ComPtr<ID2D1Bitmap> bitmap;
         ComPtr<ID2D1BitmapBrush> brush;
         if (!pixels || FAILED(d->CreateBitmapFromWicBitmap(pixels, nullptr, &bitmap)) ||

@@ -543,6 +543,7 @@ void menu() {
     AppendMenuW(m, MF_POPUP, (UINT_PTR)frame, L"悬浮窗尺寸与相册");
     auto art = CreatePopupMenu();
     AppendMenuW(art, MF_STRING | (cfg.rotatePortrait ? MF_CHECKED : 0), 18, L"自动轮播");
+    AppendMenuW(art, MF_STRING | (cfg.reactPortrait ? MF_CHECKED : 0), 14, L"随便签状态切换（轮播悬浮球）");
     auto times = CreatePopupMenu();
     for (int i = 0; i < int(size(cycleSeconds)); ++i) {
         auto seconds = cycleSeconds[i];
@@ -578,6 +579,18 @@ void menu() {
     if (choice == 11) memo::quickNote();
     if (choice == 12) memo::compose(true);
     if (choice == 13) memo::showBoard(true);
+    if (choice == 14) {
+        auto changed = cfg;
+        changed.reactPortrait = !cfg.reactPortrait;
+        try {
+            save(changed);
+            cfg.reactPortrait = draft.reactPortrait = changed.reactPortrait;
+            memo::redrawFaces();
+        } catch (...) {
+            tip(L"无法保存状态头像设置。");
+        }
+        return;
+    }
     if (choice == 9)
         toggleGlobal();
     if (choice == 8) {

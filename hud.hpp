@@ -191,11 +191,11 @@ void ring(Glass &g, float cx, float cy, const Frame &a, bool hot = false, float 
         g.stroke(p.x, p.y, q.x, q.y, outline, 3.2f * a.strength * k);
     }
 }
-void portrait(Glass &g, float x, float y, float size, const Frame &a, bool hot = false) {
+void portrait(Glass &g, float x, float y, float size, const Frame &a, bool hot = false, int index = cfg.portrait) {
     float k = size / 60.f;
     float cx = x + size * .5f, cy = y + size * .5f;
     g.dot(cx, cy, size * .5f, size * .5f, outline);
-    g.logo(x + 2 * k, y + 2 * k, 56 * k, false, outline);
+    g.logo(x + 2 * k, y + 2 * k, 56 * k, false, outline, index);
     ring(g, cx, cy, a, hot, k);
 }
 } // namespace hud

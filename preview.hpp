@@ -161,6 +161,7 @@ void preview() {
         book.note = L"周一 · 组会准备\r\n\r\n把图 2 的两组结果放在同一页。\r\n讨论前先确认原始数据的单位。";
         auto sampleTime = minute({2026, 12, 1, 28, 9, 12, 0, 0});
         book.tasks = {{L"整理组会提纲", sampleTime+3600}, {L"补充图注的出处"}, {L"预约会议室", 0, true}};
+        book.tasks[1].createdDay = L"2026-12-27";
         record(book, L"新建", taskText(book.tasks[0]), "created", sampleTime);
         record(book, L"速记", L"把图 2 的两组结果放在同一页。", "saved", sampleTime+720);
         record(book, L"完成", L"预约会议室", "done", sampleTime+1740);
@@ -174,6 +175,8 @@ void preview() {
             capture(w, b, file, [h](HDC dc) { PrintWindow(h, dc, PW_CLIENTONLY); });
             ShowWindow(h, SW_HIDE);
         };
+        syncBrief(sampleTime);
+        respond(rei::say("carry"), memo::Reply::Carry);
         snapshot(board, "memo.png");
         setPage(true);
         loadDay(dayOf(sampleTime));

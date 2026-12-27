@@ -5,8 +5,14 @@ namespace memo {
 W journalDay, response;
 bool historyOpen = false;
 ULONGLONG responseUntil = 0;
-void respond(const W &line) {
+enum class Reply { Action, Cleared, Greeting, Carry };
+Reply replyKind = Reply::Action;
+bool showing(Reply kind) {
+    return replyKind == kind && GetTickCount64() < responseUntil;
+}
+void respond(const W &line, Reply kind = Reply::Action) {
     response = line;
+    replyKind = kind;
     responseUntil = GetTickCount64() + 12000;
 }
 W voice(time_t now) {

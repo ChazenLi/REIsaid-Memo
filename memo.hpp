@@ -1,4 +1,5 @@
 #pragma once
+#include "memo_companion.hpp"
 #include "memo_journal.hpp"
 #include <commctrl.h>
 
@@ -28,7 +29,8 @@ enum Id {
     Today,
     Entries,
     Body,
-    ExportDay
+    ExportDay,
+    Agenda
 };
 constexpr int width = 376, boardHeight = 522, composeHeight = 268, alertHeight = 190;
 constexpr unsigned background = 0xeff5fe, ink = 0x14315c, muted = 0x506987;
@@ -40,6 +42,15 @@ int editing = -1, ringing = -1;
 time_t initialDue = 0;
 W alertLine, todayKey;
 HFONT typeface[3]{};
+Brief brief;
+int currentPortrait() {
+    return companionPortrait(cfg, ringing >= 0, IsWindowVisible(editor), showing(Reply::Cleared));
+}
+void redrawFaces() {
+    for (HWND h : {bar, board, editor, alert})
+        if (h)
+            InvalidateRect(h, nullptr, FALSE);
+}
 
 bool owns(HWND h) {
     auto root = GetAncestor(h, GA_ROOT);
@@ -90,7 +101,8 @@ void layout(HWND h) {
         move(ExportDay, 225, 476, 135, 32);
         move(Pin, 230, 13, 84, 30);
         move(Hide, 322, 13, 38, 30);
-        move(Note, 26, 79, 324, 143);
+        move(Agenda, 231, 100, 129, 29);
+        move(Note, 26, 114, 324, 108);
         move(Quick, 176, 250, 80, 32);
         move(Add, 264, 250, 96, 32);
         move(List, 22, 300, 332, 126);
@@ -142,6 +154,16 @@ void position(HWND h, POINT p, bool center = false) {
                  clamp(p.x, a.left, max(a.left, a.right - w)), clamp(p.y, a.top, max(a.top, a.bottom - b)), w,
                  b, SWP_NOACTIVATE);
 }
+void syncBrief(time_t now) {
+    brief = summarize(book, now);
+    W label = L"今日 " + to_wstring(brief.today.size());
+    if (!brief.yesterday.empty())
+        label += L" · 昨日 " + to_wstring(brief.yesterday.size());
+    else
+        label += L" 件";
+    SetWindowTextW(item(Agenda), (label + L"  ›").c_str());
+    InvalidateRect(board, nullptr, FALSE);
+}
 bool flush() {
     KillTimer(board, saveTimer);
     if (!dirty)
@@ -153,8 +175,25 @@ bool flush() {
         return false;
     }
     failed = dirty = false;
+    if (!brief.activeToday && !book.journal.empty() && book.journal.back().when.starts_with(brief.day))
+        syncBrief(time(nullptr));
     InvalidateRect(board, nullptr, FALSE);
     return true;
+}
+void welcome(time_t now) {
+    syncBrief(now);
+    auto previous = book.lastActive;
+    auto scene = visit(book, brief, now);
+    if (!scene.empty())
+        respond(rei::say(scene, book.journal.size()), scene == "carry" ? Reply::Carry : Reply::Greeting);
+    else if (showing(Reply::Carry) || showing(Reply::Greeting))
+        responseUntil = 0;
+    // Persist a new greeting immediately. Avoid rewriting the journal on rapid reopens.
+    if (!scene.empty() || !previous || now < previous || now - previous >= 900) {
+        dirty = true;
+        flush();
+    }
+    redrawFaces();
 }
 void changed() {
     dirty = true;
@@ -169,6 +208,7 @@ bool commit(Book candidate, HWND owner) {
         return false;
     }
     book = std::move(candidate);
+    syncBrief(time(nullptr));
     failed = dirty = false;
     KillTimer(board, saveTimer);
     InvalidateRect(board, nullptr, FALSE);
@@ -213,7 +253,7 @@ void loadDay(W day) {
 }
 void setPage(bool history) {
     historyOpen = history;
-    for (auto id : {Note, Quick, Add, List, Toggle, Edit, Remove, Talk})
+    for (auto id : {Note, Quick, Add, List, Toggle, Edit, Remove, Talk, Agenda})
         ShowWindow(item(id), history || (id == List && book.tasks.empty()) ? SW_HIDE : SW_SHOWNA);
     for (auto id : {PreviousDay, NextDay, Today, Entries, Body, ExportDay})
         ShowWindow(item(id), history ? SW_SHOWNA : SW_HIDE);
@@ -223,6 +263,8 @@ void setPage(bool history) {
     InvalidateRect(board, nullptr, FALSE);
 }
 void showBoard(bool history = false) {
+    if (!history)
+        welcome(time(nullptr));
     setPage(history);
     RECT r{};
     GetWindowRect(board, &r);
@@ -248,14 +290,59 @@ void talk(int choice) {
         return;
     Book next = book;
     record(next, L"对话", prompts[choice - 1], keys[choice - 1]);
-    if (commit(std::move(next), board))
+    if (commit(std::move(next), board)) {
         respond(book.journal.back().reply);
+        redrawFaces();
+    }
 }
 void actions() {
     int i = selection();
     for (auto id : {Toggle, Edit, Remove})
         EnableWindow(item(id), i >= 0);
     SetWindowTextW(item(Toggle), i >= 0 && book.tasks[i].done ? L"重新打开" : L"标为完成");
+}
+void locateTask(uint64_t id) {
+    auto it = find_if(book.tasks.begin(), book.tasks.end(), [id](const Task &t) { return t.id == id; });
+    if (it == book.tasks.end() || it->done)
+        return;
+    SendMessageW(item(List), LB_SETCURSEL, it - book.tasks.begin(), 0);
+    actions();
+    SetFocus(item(List));
+}
+void showAgenda() {
+    syncBrief(time(nullptr));
+    auto menu = CreatePopupMenu();
+    if (!menu)
+        return;
+    vector<uint64_t> ids;
+    auto group = [&](W name, const vector<int> &rows) {
+        AppendMenuW(menu, MF_DISABLED, 0, (name + L"  ·  " + to_wstring(rows.size()) + L" 件未完成").c_str());
+        for (int i : rows) {
+            const auto &task = book.tasks[i];
+            W label;
+            for (wchar_t ch : briefTitle(task)) {
+                if (ch == L'&')
+                    label += L'&';
+                label += ch;
+            }
+            ids.push_back(task.id);
+            AppendMenuW(menu, MF_STRING, ids.size(), label.c_str());
+        }
+        AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    };
+    group(L"今日定时", brief.today);
+    if (!brief.yesterday.empty())
+        group(L"昨日留下", brief.yesterday);
+    AppendMenuW(menu, MF_STRING, ids.size() + 1, L"＋ 新建待办…");
+    RECT r{};
+    GetWindowRect(item(Agenda), &r);
+    auto choice = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTALIGN, r.right, r.bottom, 0, board, nullptr);
+    DestroyMenu(menu);
+    // A timer or the separate editor may have changed the list during TrackPopupMenu.
+    if (choice > 0 && size_t(choice) <= ids.size())
+        locateTask(ids[choice - 1]);
+    else if (size_t(choice) == ids.size() + 1)
+        SendMessageW(item(Add), BM_CLICK, 0, 0);
 }
 void refresh(int index) {
     HWND list = item(List);
@@ -285,7 +372,7 @@ void checkDue() {
         alertLine = rei::say(time(nullptr) - t.due > 60 ? "overdue" : "remind");
     if (historyOpen)
         loadDay(journalDay);
-    InvalidateRect(bar, nullptr, FALSE);
+    redrawFaces();
     InvalidateRect(item(List), nullptr, FALSE);
     POINT p{};
     GetCursorPos(&p);
@@ -414,6 +501,7 @@ void submit() {
         bool creating = i < 0;
         if (creating) {
             next.tasks.insert(next.tasks.begin(), Task{text, due});
+            next.tasks.front().createdDay = dayOf(time(nullptr));
             i = 0;
         } else {
             auto &t = next.tasks[i];
@@ -501,7 +589,8 @@ void changeTask(int id) {
     }
     if (!commit(std::move(next), reminder ? alert : board))
         return;
-    respond(book.journal.back().reply);
+    const bool allDone = book.journal.back().action == L"完成" && pendingCount() == 0;
+    respond(book.journal.back().reply, allDone ? Reply::Cleared : Reply::Action);
     if (id == Remove && editing > i)
         --editing;
     if (id == Later && editing == i) {
@@ -520,7 +609,7 @@ void paint(HWND h, HDC dc) {
         g.box(0, 0, width, 56, 0, navy);
         if (h != board)
             g.rail(151, 22, h == alert ? 44 : 60);
-        g.logo(14, 9, 38);
+        g.logo(14, 9, 38, false, ice, currentPortrait());
         W title = h == board     ? (historyOpen ? L"每日记录" : L"桌面便签")
                   : h == alert   ? L"到点提醒"
                   : editing >= 0 ? L"编辑待办"
@@ -552,8 +641,16 @@ void paint(HWND h, HDC dc) {
         }
         g.d->SetTransform(Matrix3x2F::Translation(0, 36));
         if (h == board) {
-            g.box(16, 68, 344, 166, 10, 0xffffff, 1, 0xd0def1);
-            g.text(L"待办  " + to_wstring(pendingCount()), 17, 255, 110, 16, ink, true);
+            W first = L"今天没有定时安排";
+            if (!brief.yesterday.empty() && (brief.today.empty() || showing(Reply::Carry)))
+                first = L"昨日  " + briefTitle(book.tasks[brief.yesterday.front()]);
+            else if (!brief.today.empty())
+                first = briefTitle(book.tasks[brief.today.front()]);
+            g.text(first, 17, 69, 208, 13, muted, true);
+            g.box(16, 103, 344, 131, 10, 0xffffff, 1, 0xd0def1);
+            g.text(L"待办  " + to_wstring(pendingCount()), 17, 255, 76, 16, ink, true);
+            if (brief.streak)
+                g.text(L"连续 " + to_wstring(brief.streak) + L" 天", 92, 257, 81, 12, muted);
             g.box(16, 294, 344, 138, 10, 0xffffff, 1, 0xd0def1);
             if (book.tasks.empty()) {
                 g.text(L"还没有待办", 16, 339, 344, 15, ink, true, true);
@@ -642,7 +739,12 @@ void command(int id, int event) {
     case Talk:
         talk(0);
         break;
+    case Agenda:
+        showAgenda();
+        break;
     case Timeline:
+        if (historyOpen)
+            welcome(time(nullptr));
         setPage(!historyOpen);
         break;
     case Today:
@@ -721,6 +823,10 @@ void command(int id, int event) {
 }
 LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     switch (m) {
+    case WM_SHOWWINDOW:
+        if (h == editor || h == alert)
+            redrawFaces();
+        break;
     case WM_ERASEBKGND:
         return 1;
     case WM_PAINT: {
@@ -786,12 +892,12 @@ LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
                 if (historyOpen)
                     loadDay(journalDay == todayKey ? today : journalDay);
                 todayKey = today;
-                InvalidateRect(board, nullptr, FALSE);
+                syncBrief(now);
+                InvalidateRect(item(List), nullptr, FALSE);
             }
             if (responseUntil && GetTickCount64() >= responseUntil) {
                 responseUntil = 0;
-                InvalidateRect(board, nullptr, FALSE);
-                InvalidateRect(bar, nullptr, FALSE);
+                redrawFaces();
             }
             checkDue();
         }
@@ -871,6 +977,7 @@ bool createWindows() {
     add(board, Remove, L"删除");
     add(board, Timeline, L"时间线");
     add(board, Talk, L"说句话");
+    add(board, Agenda, L"今日安排");
     add(board, PreviousDay, L"‹ 上一天");
     add(board, NextDay, L"下一天 ›");
     add(board, Today, L"回到今天");
@@ -898,7 +1005,8 @@ bool createWindows() {
     for (auto h : {board, editor, alert})
         layout(h);
     refresh(0);
-    todayKey = dayOf(time(nullptr));
+    syncBrief(time(nullptr));
+    todayKey = brief.day;
     setPage(false);
     return true;
 }

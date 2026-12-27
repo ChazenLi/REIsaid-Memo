@@ -388,9 +388,72 @@ int checks(W args) {
             fs::remove(home / L"memo.tmp");
             fs::remove(home / L"memo.json");
             auto lines = rei::parse("night=a\nnight=b\n# comment\nbad\nempty= \n");
-            check(lines.size() == 1 && lines.at("night").size() == 2 && rei::load().size() >= 23 &&
+            check(lines.size() == 1 && lines.at("night").size() == 2 && rei::load().size() >= 28 &&
                   !rei::greeting(localTime(before)).empty() && !rei::greeting(localTime(before - 12*3600)).empty(),
                   "Memo embedded dialogue, local overrides and time slots");
+        }
+        {
+            auto morning = minute({2028, 3, 0, 1, 8, 0, 0, 0});
+            auto yesterday = minute({2028, 2, 0, 29, 23, 0, 0, 0});
+            Book b;
+            b.tasks = {{L"晚一点", morning+7200}, {L"已完成", morning, true}, {L"待续"},
+                       {L"昨日已读", yesterday, false, true}, {L"先做这件", morning+60},
+                       {L"未来", morning+86400}, {L"旧版未定时"}};
+            b.tasks[2].createdDay = b.tasks[5].createdDay = L"2028-02-29";
+            auto plan = summarize(b, morning);
+            check(plan.today == vector<int>{4,0} && plan.yesterday == vector<int>{3,2},
+                  "Memo leap day carryover excludes completed, rescheduled and unknown dates");
+            check(briefTitle(b.tasks[4]) == L"08:01  先做这件" && briefTitle(Task{L"原文\r\n下一行"}) == L"未定时  原文",
+                  "Memo agenda includes reminder time and first line only");
+            check(visit(b, plan, morning) == "carry" && writeBook(b), "Memo yesterday prompt on first morning visit");
+            auto restored = readBook();
+            check(restored.tasks[2].createdDay == L"2028-02-29" && restored.lastActive == morning &&
+                  visit(restored, plan, morning+60).empty() && restored.journal.empty(),
+                  "Memo restart neither repeats morning briefing nor creates a journal entry");
+            record(restored, L"提醒", L"自动提醒", "remind", morning + 4*3600);
+            check(visit(restored, plan, morning+5*3600) == "return" && visit(restored, plan, morning+5*3600+1).empty(),
+                  "Memo passive reminder does not mask return after four hours");
+            auto jan = minute({2027, 1, 0, 1, 5, 0, 0, 0});
+            Book days;
+            for (WORD d = 25; d <= 31; ++d) {
+                auto at = minute({2026, 12, 0, d, 12, 0, 0, 0});
+                record(days, L"速记", L"记录", "saved", at);
+                record(days, L"对话", L"短句", "stay", at);
+            }
+            record(days, L"提醒", L"自动", "remind", jan-1);
+            auto week = summarize(days, jan);
+            check(!week.activeToday && week.streak == 7 && visit(days, week, jan) == "week",
+                  "Memo seven active dates across New Year, deduplicated without passive reminders");
+            check(summarize(days, minute({2027, 1, 0, 2, 10, 0, 0, 0})).streak == 0,
+                  "Memo one missed day resets streak");
+            record(days, L"便签快照", L"这一天", {}, jan);
+            check(summarize(days, jan).streak == 8, "Memo first manual snapshot extends streak");
+            Book quiet;
+            quiet.tasks = {{L"定时", jan-1}};
+            check(visit(quiet, summarize(quiet, jan-1), jan-1).empty() && quiet.morningDay.empty() &&
+                  quiet.nextDue(jan-1) == 0 && visit(quiet, summarize(quiet, jan), jan) == "agenda",
+                  "Memo 04:59 is quiet without muting alerts or consuming 05:00 briefing");
+            Book empty;
+            check(visit(empty, summarize(empty, jan), jan) == "openmorning" &&
+                  visit(empty, summarize(empty, jan), jan+17*3600).empty(),
+                  "Memo no timed tasks morning and quiet 22:00 boundary");
+            Config faces;
+            faces.portrait = 9;
+            check(companionPortrait(faces, true, true, true) == 4 && companionPortrait(faces, false, true, true) == 3 &&
+                  companionPortrait(faces, false, false, true) == 1 && companionPortrait(faces, false, false, false) == 9,
+                  "Memo reminder, writing, finish and idle portrait priority");
+            faces.frame = 2;
+            bool frameKept = companionPortrait(faces, true, false, false) == 9;
+            faces.frame = 0;
+            faces.rotatePortrait = false;
+            bool fixedKept = companionPortrait(faces, true, false, false) == 9;
+            faces.rotatePortrait = true;
+            faces.reactPortrait = false;
+            save(faces);
+            check(frameKept && fixedKept && !readConfig().reactPortrait && companionPortrait(faces, true, false, false) == 9,
+                  "Memo state portraits respect fixed picture, frame and saved opt-out");
+            fs::remove(home / L"settings.json");
+            fs::remove(home / L"memo.json");
         }
         auto now = time(nullptr);
         auto date = localTime(now);
@@ -439,6 +502,16 @@ int checks(W args) {
             clickBall();
             SendMessageW(bar, WM_TIMER, ballClickTimer, 0);
             check(IsWindowVisible(board) && !IsWindowVisible(editor), "Memo double click opens only the board");
+            check(IsWindowVisible(item(Agenda)) && textOf(item(Agenda)).starts_with(L"今日 0") && book.journal.empty(),
+                  "Memo intentional open shows empty agenda without logging a visit");
+            const auto morning = minute({2026, 3, 0, 2, 9, 0, 0, 0});
+            book.morningDay.clear();
+            welcome(morning);
+            bool greeted = showing(memo::Reply::Greeting);
+            welcome(morning + 1);
+            check(greeted && !showing(memo::Reply::Greeting) && readBook().morningDay == L"2026-03-02",
+                  "Memo quick reopen does not replay the morning reply");
+            syncBrief(time(nullptr));
             SendMessageW(board, WM_CLOSE, 0, 0);
             clickBall();
             check(spin([] { return IsWindowVisible(editor); }) && !IsWindowVisible(board),
@@ -452,6 +525,7 @@ int checks(W args) {
             check(book.journal.size() == 2 && readBook().journal.back().reply == response &&
                   !response.empty() && book.journal.back().text == L"有点累了。", "Memo dialogue recorded with the actual reply");
             showBoard(true);
+            check(!IsWindowVisible(item(Agenda)) && brief.streak == 1, "Memo history hides agenda and typing starts streak");
             check(historyOpen && IsWindowVisible(item(Entries)) && !IsWindowVisible(item(Note)) &&
                   textOf(item(Body)).find(response) != W::npos, "Memo daily page shows the chosen conversation");
             SendMessageW(item(Timeline), BM_CLICK, 0, 0);
@@ -503,6 +577,7 @@ int checks(W args) {
             SendMessageW(item(Submit), BM_CLICK, 0, 0);
             check(book.tasks.size() == 1 && book.tasks.front().due > now, "Memo creates timed task");
             if (!book.tasks.empty()) {
+                check(readBook().tasks[0].createdDay == dayOf(time(nullptr)), "Memo creation date survives submission");
                 check(pendingCount() == 1 && !IsWindowVisible(alert), "Memo pending badge before deadline");
                 quickNote();
                 auto focus = GetFocus();
@@ -539,7 +614,9 @@ int checks(W args) {
                 SendMessageW(item(Toggle), BM_CLICK, 0, 0);
                 check(readBook().tasks.front().done && book.nextDue(now+7200) < 0 && pendingCount() == 0,
                       "Memo completion clears badge and stops alerts");
+                check(showing(memo::Reply::Cleared) && brief.today.empty() && brief.yesterday.empty(), "Memo last completion clears agenda and enables brief smile");
                 SendMessageW(item(Toggle), BM_CLICK, 0, 0);
+                check(!showing(memo::Reply::Cleared), "Memo reopen cancels completion expression");
                 SendMessageW(item(Edit), BM_CLICK, 0, 0);
                 DateTime_SetSystemtime(item(Date), GDT_NONE, nullptr);
                 auto answer = SetTimer(nullptr, 0, 30, answerMemoDialog);
@@ -583,8 +660,14 @@ int checks(W args) {
                 compose(true);
                 SetWindowTextW(item(Input), L"新任务");
                 answer = SetTimer(nullptr, 0, 30, answerMemoDialog);
+                auto priorTask = book.tasks[1].id;
+                auto removedTask = book.tasks[0].id;
                 SendMessageW(item(Remove), BM_CLICK, 0, 0);
                 KillTimer(nullptr, answer);
+                locateTask(priorTask);
+                locateTask(removedTask);
+                check(selection() >= 0 && book.tasks[selection()].id == priorTask,
+                      "Memo agenda locates by stable identity, ignores a deleted item");
                 auto after = readBook();
                 check(after.journal.back().action == L"删除" && after.journal.back().text == L"不需要提醒" &&
                       any_of(after.journal.begin(), after.journal.end(), [](auto &e) { return e.action == L"完成"; }),
@@ -597,6 +680,7 @@ int checks(W args) {
             KillTimer(board, clockTimer);
             ShowWindow(bar, SW_HIDE);
             book = {};
+            brief = {};
             fs::remove(home / L"memo.json");
         }
     }

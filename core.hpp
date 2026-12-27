@@ -113,7 +113,7 @@ struct Config {
         return automatic && !p.empty() && (i == apps.end() || i->second.enabled);
     }
     int portrait = 0;
-    bool rotatePortrait = true;
+    bool rotatePortrait = true, reactPortrait = true;
     int frame = 0, interval = 1, effort = 0, deepEffort = 0;
     W album;
 };
@@ -160,6 +160,7 @@ void save(const Config &c) {
            {"vision", utf(c.vision)}, {"automatic", c.automatic}, {"motion", c.motion},
            {"frame", c.frame}, {"cycleSeconds", cycleSeconds[c.interval]}, {"album", utf(c.album)},
            {"effort", efforts[c.effort]}, {"deepEffort", efforts[c.deepEffort]},
+           {"reactPortrait", c.reactPortrait},
            {"portraitIndex", c.portrait}, {"rotatePortrait", c.rotatePortrait}, {"apps", J::object()}};
     for (auto &[path, r] : c.apps)
         j["apps"][utf(path)] = {r.enabled, r.context, r.copy};
@@ -183,6 +184,7 @@ Config readConfig() {
     // The pre-0.14 "portrait" field refers to a different set of images.
     c.portrait = clamp(j.value("portraitIndex", 0), 0, portraitCount - 1);
     c.rotatePortrait = j.value("rotatePortrait", true);
+    c.reactPortrait = j.value("reactPortrait", true);
     c.frame = clamp(j.value("frame", 0), 0, int(size(frameSizes)) - 1);
     c.interval = intervalIndex(j);
     c.album = wide(j.value("album", string{}));

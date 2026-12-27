@@ -22,7 +22,7 @@ void paintBar(Glass &g, int hot = 0, bool open = true, bool left = true, W path 
     const auto halo = hud::now();
     g.d->Clear(ColorF(navy));
     if (cfg.frame) album::paint(g, x, float(ballSize()), halo, hot == 1);
-    else hud::portrait(g, x, 0, float(ballSize()), halo, hot == 1);
+    else hud::portrait(g, x, 0, float(ballSize()), halo, hot == 1, memo::currentPortrait());
     int count = memo::pendingCount();
     if (count) {
         float cx = x + ballSize() - 19;
