@@ -79,6 +79,8 @@ Lang language(W s) {
 struct Rule {
     bool enabled = true, context = false, copy = true;
 };
+constexpr const wchar_t *portraitNames[] = {L"薄紫回眸", L"水彩微笑", L"冬日围巾", L"晴空侧颜", L"迎风回首"};
+constexpr int portraitCount = static_cast<int>(std::size(portraitNames));
 struct Config {
     W url = L"https://api.openai.com/v1", key, model, vision;
     map<W, Rule> apps;
@@ -88,6 +90,7 @@ struct Config {
         return automatic && !p.empty() && (i == apps.end() || i->second.enabled);
     }
     int portrait = 0;
+    bool rotatePortrait = true;
 };
 Config cfg;
 fs::path home;
@@ -130,7 +133,7 @@ void save(const Config &c) {
     fs::create_directories(home);
     J j = {{"url", utf(c.url)},       {"key", protect(c.key)},    {"text", utf(c.model)},
            {"vision", utf(c.vision)}, {"automatic", c.automatic}, {"motion", c.motion},
-           {"portrait", c.portrait},  {"apps", J::object()}};
+           {"portraitIndex", c.portrait}, {"rotatePortrait", c.rotatePortrait}, {"apps", J::object()}};
     for (auto &[path, r] : c.apps)
         j["apps"][utf(path)] = {r.enabled, r.context, r.copy};
     ofstream f(home / L"settings.tmp", ios::binary);
@@ -148,7 +151,9 @@ Config readConfig() {
     J j = J::parse(f);
     c.automatic = j.value("automatic", true);
     c.motion = j.value("motion", true);
-    c.portrait = clamp(j.value("portrait", 0), 0, 2);
+    // The pre-0.14 "portrait" field refers to a different set of images.
+    c.portrait = clamp(j.value("portraitIndex", 0), 0, portraitCount - 1);
+    c.rotatePortrait = j.value("rotatePortrait", true);
     c.url = wide(j.at("url"));
     c.key = unprotect(j.at("key"));
     c.model = wide(j.at("text"));
@@ -279,7 +284,7 @@ W translate(const Job &j, const Config &c, bool stream = true, bool *valid = nul
         {"messages", messages},
         {"stream",
          stream}}.dump();
-    Net session{WinHttpOpen(L"REIsaid/0.13", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, nullptr, nullptr, 0)};
+    Net session{WinHttpOpen(L"REIsaid/0.14", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, nullptr, nullptr, 0)};
     if (!session.h)
         return fail(Fault::Network, L"网络初始化失败。");
     WinHttpSetTimeouts(session.h, 6000, 8000, 15000, 55000);

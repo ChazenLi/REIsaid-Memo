@@ -112,17 +112,46 @@ int checks(W args) {
            (L"REIsaidTest-" + to_wstring(GetCurrentProcessId()) + L"-" + to_wstring(GetTickCount64()));
     draft.key = L"not-a-real-test-key";
     draft.model = L"unit-test";
-    for (int i = 0; i < 3; ++i) {
+    for (int i = 0; i < portraitCount; ++i) {
         UINT w = 0, h = 0;
         auto p = portraitPixels(i);
         check(p && SUCCEEDED(p->GetSize(&w, &h)) && w == h && w >= 78, "portrait resource " + to_string(i));
     }
+    check(cfg.rotatePortrait && cfg.portrait == 0, "new profile rotates from the first portrait");
+    switchPortrait(portraitCount - 1, true, true);
+    SendMessageW(mainWin, WM_TIMER, portraitTimer, 0);
+    check(cfg.portrait == 0 && draft.portrait == 0 && readConfig().portrait == portraitCount - 1,
+          "rotation wraps, updates open settings and does not write to disk");
+    switchPortrait(3, false, true);
+    SendMessageW(mainWin, WM_TIMER, portraitTimer, 0);
+    check(!readConfig().rotatePortrait && cfg.portrait == 3 && draft.portrait == 3,
+          "manual portrait stays fixed after stale timer");
     draft.motion = false;
     draft.portrait = 2;
     save(draft);
     auto saved = readConfig();
     check(!saved.motion, "motion preference roundtrip");
     check(tray.hIcon != nullptr, "REIsaid icon resource");
+    check(trayResource(State::Ready) == 1 && trayResource(State::Skipped) == 1 &&
+              trayResource(State::Reading) == 2 && trayResource(State::Sending) == 2 &&
+              trayResource(State::Done) == 3 && trayResource(State::Failed) == 4,
+          "tray state mapping");
+    set<HICON> icons;
+    for (int i = 1; i <= 4; ++i) {
+        auto icon = trayIcon(i);
+        check(icon && icons.insert(icon).second && icon == trayIcon(i),
+              "distinct shared tray icon " + to_string(i));
+    }
+    for (int size : {16, 20, 24, 32, 40, 48, 64, 96, 128, 256}) {
+        auto icon = (HICON)LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1), IMAGE_ICON, size, size, 0);
+        ICONINFO info{};
+        BITMAP bmp{};
+        check(icon && GetIconInfo(icon, &info) && GetObjectW(info.hbmColor, sizeof bmp, &bmp) &&
+                  bmp.bmWidth == size && bmp.bmHeight == size, "app icon size " + to_string(size));
+        if (info.hbmColor) DeleteObject(info.hbmColor);
+        if (info.hbmMask) DeleteObject(info.hbmMask);
+        if (icon) DestroyIcon(icon);
+    }
     check(rise(0) > rise(80) && rise(80) > 0 && rise(160) == 0, "reply transition timing");
     check(saved.portrait == 2, "portrait choice saved");
     check(saved.key == draft.key && saved.model == draft.model && saved.apps.at(synthetic).enabled &&
@@ -141,6 +170,9 @@ int checks(W args) {
         ifstream file(home / L"settings.json");
         file >> legacy;
     }
+    legacy.erase("portraitIndex");
+    legacy.erase("rotatePortrait");
+    legacy["portrait"] = 2;
     legacy.erase("automatic");
     legacy["apps"][utf(synthetic)] = {false, true, false};
     legacy["apps"]["reader.exe"] = {true, true, true};
@@ -149,6 +181,7 @@ int checks(W args) {
         file << legacy;
     }
     cfg = readConfig();
+    check(cfg.rotatePortrait && cfg.portrait == 0, "old portraits migrate to the new rotating set");
     check(cfg.allows(synthetic) && !cfg.apps.at(synthetic).context && !cfg.apps.at(synthetic).copy &&
               cfg.apps.at(L"reader.exe").context,
           "legacy discovery migration keeps copy opt-out and existing context");

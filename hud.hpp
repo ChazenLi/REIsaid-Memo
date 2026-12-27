@@ -199,8 +199,10 @@ void portrait(Glass &g, float x, float y, float size, const Frame &a, bool hot =
     ring(g, cx, cy, a, hot, k);
 }
 } // namespace hud
+void syncTray(State next);
 void reportState(State next, W msg = {}, W path = {}, Fault type = Fault::None) {
     state = next;
+    syncTray(next);
     fault = next == State::Failed ? (type == Fault::None ? Fault::Local : type) : Fault::None;
     detail = std::move(msg);
     lastPath = std::move(path);

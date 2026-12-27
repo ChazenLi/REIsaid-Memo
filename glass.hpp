@@ -4,16 +4,13 @@ ComPtr<IDWriteFactory> fonts;
 using namespace D2D1;
 constexpr unsigned outline = 0x091936, blue = 0x164893, navy = 0x102e66, ice = 0x96dcff, signal = 0xff534b,
                    paper = 0xf2f8ff, soft = 0xc9e4ff;
-constexpr const wchar_t *portraitNames[] = {L"序 · 驾驶舱微笑", L"序 · 蓝天与绷带", L"破 · 水色近景"};
-// WIC decodes only the portrait rectangle into a small, device-independent cache.
-// The original JPEG resources remain unmodified. See SOURCES.md.
+// Resources are square crops. Decode each once, only when first displayed.
 IWICBitmap *portraitPixels(int i) {
-    static ComPtr<IWICBitmap> cache[3];
-    if (i < 0 || i >= 3)
+    static ComPtr<IWICBitmap> cache[portraitCount];
+    if (i < 0 || i >= portraitCount)
         return nullptr;
     if (cache[i])
         return cache[i].Get();
-    static constexpr WICRect regions[] = {{684, 360, 218, 218}, {36, 0, 111, 111}, {34, 0, 78, 78}};
     auto mod = GetModuleHandleW(nullptr);
     auto resource = FindResourceW(mod, MAKEINTRESOURCEW(101 + i), RT_RCDATA);
     if (!resource)
@@ -24,16 +21,14 @@ IWICBitmap *portraitPixels(int i) {
     ComPtr<IWICStream> stream;
     ComPtr<IWICBitmapDecoder> decoder;
     ComPtr<IWICBitmapFrameDecode> frame;
-    ComPtr<IWICBitmapClipper> region;
     ComPtr<IWICFormatConverter> converted;
     if (!bytes || !len ||
         FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&f))) ||
         FAILED(f->CreateStream(&stream)) || FAILED(stream->InitializeFromMemory(bytes, len)) ||
         FAILED(f->CreateDecoderFromStream(stream.Get(), nullptr, WICDecodeMetadataCacheOnDemand, &decoder)) ||
-        FAILED(decoder->GetFrame(0, &frame)) || FAILED(f->CreateBitmapClipper(&region)) ||
-        FAILED(region->Initialize(frame.Get(), &regions[i])) ||
+        FAILED(decoder->GetFrame(0, &frame)) ||
         FAILED(f->CreateFormatConverter(&converted)) ||
-        FAILED(converted->Initialize(region.Get(), GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone,
+        FAILED(converted->Initialize(frame.Get(), GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone,
                                      nullptr, 0, WICBitmapPaletteTypeCustom)) ||
         FAILED(f->CreateBitmapFromSource(converted.Get(), WICBitmapCacheOnLoad, &cache[i])))
         return nullptr;

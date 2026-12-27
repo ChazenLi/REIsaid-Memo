@@ -1,7 +1,10 @@
 # 零语 · REIsaid 头像素材
 
-本地个人主题，非 EVA 官方软件。以下图片来自 EVANGELION 官方网站，版权归各自权利人所有。未取得单独的再分发授权。程序使用 Windows WIC 在本地解码，借助 Direct2D 显示圆形头像。
+本软件非 EVA 官方产品。以下 5 张静态头像为本地裁切版本，版权归各自权利人所有，未取得单独的再分发授权。程序通过 WIC 解码内嵌资源，轮换时不访问网络。
 
-- 序 · 驾驶舱微笑，取自[《序》重映新闻](https://www.evangelion.jp/news/251110-1/)的[宣传图](https://www.evangelion.jp/news/wp-content/uploads/2025/11/LINE_20251110_103525.jpg)右下角。©カラー
-- 序 · 蓝天与绷带，取自[《序》角色关系图](https://www.evangelion.jp/1_0/chara.html)的[绫波丽角色图](https://www.evangelion.jp/1_0/img/chara/img_chara_rei_01.jpg)。
-- 破 · 水色近景，取自[《破》角色介绍](https://www.evangelion.jp/2_0/chara.html)的[绫波丽角色图](https://www.evangelion.jp/2_0/img/chara/img_chara_pilots_b_02.jpg)。
+- 薄紫回眸：贞本义行爱藏版插画，截自 [KADOKAWA 在 PR TIMES 发布的亚克力展示图](https://prtimes.jp/main/html/rd/p/000015039.000007006.html)。
+- 水彩微笑：贞本义行亲笔色纸，来自 [GIGAZINE](https://gigazine.net/news/20081205_eva_sadamoto/)。
+- 冬日围巾：贞本义行画集限定版色纸，来自 [Animate Times](https://www.animatetimes.com/news/details.php?id=1784790597)。
+- 晴空侧颜、迎风回首：[KADOKAWA 在 PR TIMES 发布的两张手办照片](https://prtimes.jp/main/html/rd/p/000015039.000007006.html)。
+
+应用图标为独立绘制的钴蓝装甲、冰蓝环和单眼，底部带有 00 编号，不含上述头像。源码仓库中的 `tools/icons.py` 可用 Python 3 和 Pillow 重新生成图标，无需安装 Python 即可使用零语。

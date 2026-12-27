@@ -25,10 +25,11 @@ void preview() {
                                  nullptr))
             ofstream(file, ios::binary).write((char *)bytes.data(), n);
     };
-    capture(840, 318, "portraits.png", [](HDC dc) {
-        glassDC(dc, {0, 0, 840, 318}, 192, [](Glass &g) {
+    auto width = portraitCount * 280;
+    capture(width, 318, "portraits.png", [width](HDC dc) {
+        glassDC(dc, {0, 0, width, 318}, 192, [](Glass &g) {
             g.d->Clear(ColorF(navy));
-            for (int i = 0; i < 3; ++i) {
+            for (int i = 0; i < portraitCount; ++i) {
                 cfg.portrait = i;
                 g.logo(15 + 140 * i, 11, 110);
                 g.text(portraitNames[i], 140 * i, 129, 140, 13, paper, true, true);

@@ -403,13 +403,38 @@ void beginShot() {
     SetForegroundWindow(overlay);
     SetFocus(overlay);
 }
+int trayResource(State s) {
+    if (hud::active(s)) return 2;
+    if (s == State::Done) return 3;
+    if (s == State::Failed) return 4;
+    return 1;
+}
+HICON trayIcon(int resource) {
+    // Shared handles live for the process lifetime. Never decode on animation ticks.
+    auto module = GetModuleHandleW(nullptr);
+    auto icon = (HICON)LoadImageW(module, MAKEINTRESOURCEW(resource), IMAGE_ICON,
+                                 GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_SHARED);
+    return icon ? icon : LoadIconW(module, MAKEINTRESOURCEW(1));
+}
+void syncTray(State next) {
+    if (!tray.hWnd) return;
+    auto icon = trayIcon(trayResource(next));
+    if (tray.hIcon == icon) return;
+    tray.hIcon = icon;
+    tray.uFlags = NIF_ICON | NIF_TIP;
+    const wchar_t *label = hud::active(next) ? L"处理中" : next == State::Done ? L"已完成" :
+                           next == State::Failed ? L"请查看提示" : L"待机";
+    swprintf_s(tray.szTip, L"零语 · %ls  |  Alt+Q 划词  Alt+S 截图", label);
+    Shell_NotifyIconW(NIM_MODIFY, &tray);
+}
 void registerTray() {
     tray.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
     tray.hWnd = mainWin;
     tray.cbSize = sizeof tray;
     tray.uID = 1;
     tray.uCallbackMessage = TRAY;
-    wcscpy_s(tray.szTip, L"零语 · REIsaid  |  Alt+Q 划词  Alt+S 截图");
+    if (!tray.szTip[0])
+        wcscpy_s(tray.szTip, L"零语 · 待机  |  Alt+Q 划词  Alt+S 截图");
     Shell_NotifyIconW(NIM_ADD, &tray);
 }
 void toggleGlobal() {
@@ -430,10 +455,43 @@ void toggleGlobal() {
         tip(L"全局开关仅本次生效，无法保存设置。");
     }
 }
+constexpr UINT_PTR portraitTimer = 15;
+constexpr UINT portraitInterval = 10 * 60 * 1000;
+void schedulePortrait() {
+    KillTimer(mainWin, portraitTimer);
+    if (cfg.rotatePortrait && !SetTimer(mainWin, portraitTimer, portraitInterval, nullptr))
+        tip(L"无法启动头像轮换，请尝试重新开启。");
+}
+void switchPortrait(int index, bool rotate, bool persist) {
+    if (!portraitPixels(index)) {
+        tip(L"头像资源读取失败。");
+        return;
+    }
+    if (persist) {
+        auto changed = cfg;
+        changed.portrait = index;
+        changed.rotatePortrait = rotate;
+        try {
+            save(changed);
+        } catch (...) {
+            tip(L"未能保存头像设置。");
+            return;
+        }
+    }
+    cfg.portrait = draft.portrait = index;
+    cfg.rotatePortrait = draft.rotatePortrait = rotate;
+    if (persist)
+        schedulePortrait();
+    for (auto h : {bar, card, settings})
+        InvalidateRect(h, nullptr, FALSE);
+}
 void menu() {
     HMENU m = CreatePopupMenu();
     auto art = CreatePopupMenu();
-    for (int i = 0; i < 3; ++i)
+    AppendMenuW(art, MF_STRING | (cfg.rotatePortrait ? MF_CHECKED : 0), 18, L"自动轮换（每 10 分钟）");
+    AppendMenuW(art, MF_STRING, 19, L"下一张");
+    AppendMenuW(art, MF_SEPARATOR, 0, nullptr);
+    for (int i = 0; i < portraitCount; ++i)
         AppendMenuW(art, MF_STRING | (cfg.portrait == i ? MF_CHECKED : 0), 20 + i, portraitNames[i]);
     AppendMenuW(m, MF_POPUP, (UINT_PTR)art, L"切换绫波丽头像");
     AppendMenuW(m, MF_STRING | (cfg.motion ? MF_CHECKED : 0), 8, L"光环与对话动效");
@@ -467,21 +525,16 @@ void menu() {
         }
         return;
     }
-    if (choice >= 20 && choice <= 22) {
-        auto changed = cfg;
-        changed.portrait = choice - 20;
-        if (!portraitPixels(changed.portrait)) {
-            tip(L"头像资源读取失败。");
-            return;
-        }
-        try {
-            save(changed);
-            cfg.portrait = draft.portrait = changed.portrait;
-            for (auto h : {bar, card, settings})
-                InvalidateRect(h, nullptr, FALSE);
-        } catch (...) {
-            tip(L"未能保存头像设置。");
-        }
+    if (choice == 18) {
+        switchPortrait(cfg.portrait, !cfg.rotatePortrait, true);
+        return;
+    }
+    if (choice == 19) {
+        switchPortrait((cfg.portrait + 1) % portraitCount, cfg.rotatePortrait, true);
+        return;
+    }
+    if (choice >= 20 && choice < 20 + portraitCount) {
+        switchPortrait(choice - 20, false, true);
         return;
     }
     if (choice == 5 || choice == 6) {
@@ -553,6 +606,11 @@ LRESULT CALLBACK mainProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         SetTimer(h, 1, 140, nullptr);
         return 0;
     case WM_TIMER:
+        if (w == portraitTimer) {
+            if (cfg.rotatePortrait)
+                switchPortrait((cfg.portrait + 1) % portraitCount, true, false);
+            return 0;
+        }
         if (w == 11) {
             KillTimer(h, 11);
             if (selecting) {
@@ -655,7 +713,7 @@ HWND window(const wchar_t *name, WNDPROC proc, DWORD ex, DWORD style) {
     wc.lpfnWndProc = proc;
     wc.hInstance = GetModuleHandleW(nullptr);
     wc.hCursor = LoadCursorW(nullptr, proc == overlayProc ? IDC_CROSS : IDC_ARROW);
-    wc.hIcon = tray.hIcon;
+    wc.hIcon = LoadIconW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1));
     if (proc == settingsProc)
         wc.hbrBackground = GetSysColorBrush(COLOR_WINDOW);
     RegisterClassW(&wc);
@@ -687,7 +745,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR cmd, int) {
         } catch (...) {
             MessageBoxW(nullptr, L"设置读取失败，请检查配置文件。", L"零语 · REIsaid", MB_ICONWARNING);
         }
-    tray.hIcon = LoadIconW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1));
+    tray.hIcon = trayIcon(1);
     if (FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, factory.GetAddressOf())) ||
         FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
                                    (IUnknown **)fonts.GetAddressOf())))
@@ -767,6 +825,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR cmd, int) {
     placeBar();
     restarted = RegisterWindowMessageW(L"TaskbarCreated");
     registerTray();
+    schedulePortrait();
     hook = SetWindowsHookExW(WH_MOUSE_LL, mouseEvent, GetModuleHandleW(nullptr), 0);
     W unavailable;
     for (int i = 0; i < 4; i++) {
