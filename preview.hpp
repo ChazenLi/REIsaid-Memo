@@ -159,7 +159,13 @@ void preview() {
     {
         using namespace memo;
         book.note = L"周一 · 组会准备\r\n\r\n把图 2 的两组结果放在同一页。\r\n讨论前先确认原始数据的单位。";
-        book.tasks = {{L"整理组会提纲", time(nullptr)+3600}, {L"补充图注的出处"}, {L"预约会议室", 0, true}};
+        auto sampleTime = minute({2026, 12, 1, 28, 9, 12, 0, 0});
+        book.tasks = {{L"整理组会提纲", sampleTime+3600}, {L"补充图注的出处"}, {L"预约会议室", 0, true}};
+        record(book, L"新建", taskText(book.tasks[0]), "created", sampleTime);
+        record(book, L"速记", L"把图 2 的两组结果放在同一页。", "saved", sampleTime+720);
+        record(book, L"完成", L"预约会议室", "done", sampleTime+1740);
+        record(book, L"对话", L"陪我一会儿。", "stay", sampleTime+1920);
+        respond(book.journal.back().reply);
         if (!createWindows()) return;
         auto snapshot = [&](HWND h, const char *file) {
             int w = memo::scale(h, memo::width), b = memo::scale(h, memo::height(h));
@@ -169,10 +175,18 @@ void preview() {
             ShowWindow(h, SW_HIDE);
         };
         snapshot(board, "memo.png");
+        setPage(true);
+        loadDay(dayOf(sampleTime));
+        snapshot(board, "timeline.png");
+        setPage(false);
         setMode(false);
         SetWindowTextW(item(Input), L"会前把修改稿发给大家");
         snapshot(editor, "quick-note.png");
         ringing = 0;
+        alertLine = rei::say("remind");
+        record(book, L"提醒", taskText(book.tasks[0]), "remind", sampleTime+3600);
+        book.journal.back().reply = alertLine;
+        notes::writeNote(L"daily-example.md", journalMarkdown(book, dayOf(sampleTime)));
         snapshot(alert, "reminder.png");
         cfg.automatic = false;
         cfg.frame = 0;

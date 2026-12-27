@@ -28,6 +28,13 @@ const server=http.createServer((req,res)=>{
  });
 });
 server.listen(0,"127.0.0.1",()=>{
- const child=cp.spawn((process.env.MINT_BIN||"build/REIsaid.exe"),[process.argv[2]||"--test",String(server.address().port)],{windowsHide:true});
- console.log(child.pid);child.on("exit",code=>{server.close();console.log(code,process.argv[2]?"bench":fs.readFileSync("checks.log","utf8"));process.exitCode=code||0});
+ const child=cp.spawn((process.env.MINT_BIN||"build/REIsaid.exe"),[process.argv[2]||"--test",String(server.address().port)],
+   {windowsHide:true,timeout:process.argv[2]?0:90000});
+ console.log(child.pid);
+ child.on("exit",(code,signal)=>{
+   server.close();
+   if(signal) console.error("Self-test interrupted or timed out",signal);
+   console.log(code,process.argv[2]?"bench":fs.readFileSync("checks.log","utf8"));
+   process.exitCode=code??1;
+ });
 });

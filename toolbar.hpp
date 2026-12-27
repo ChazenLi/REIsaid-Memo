@@ -46,8 +46,8 @@ void paintBar(Glass &g, int hot = 0, bool open = true, bool left = true, W path 
     if (!enabled)
         msg = cfg.automatic ? name + L" · 已排除" : L"全局划词已暂停";
     if (!translationTools) {
-        msg = memo::ringing >= 0 ? L"有待办到时间了" : L"单击速记  ·  双击查看待办";
-        if (cfg.automatic) msg += L"  ·  自动划词开";
+        msg = memo::ringing >= 0 ? memo::alertLine : memo::voice(time(nullptr));
+        if (cfg.automatic) msg = L"自动划词已开启  ·  双击查看待办";
     }
 
     if (!detail.empty() && (error || hud::active(state) || (translationTools && enabled && path == lastPath)))

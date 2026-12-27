@@ -528,6 +528,7 @@ void menu() {
     AppendMenuW(m, MF_STRING, 10, L"桌面便签与待办\tAlt+M");
     AppendMenuW(m, MF_STRING, 11, L"悬浮速记\tAlt+N");
     AppendMenuW(m, MF_STRING, 12, L"新建待办…");
+    AppendMenuW(m, MF_STRING, 13, L"每日时间线");
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
     auto frame = CreatePopupMenu();
     const wchar_t *sizes[] = {L"悬浮球", L"小相框", L"中相框", L"大相框", L"特大相框"};
@@ -576,6 +577,7 @@ void menu() {
     if (choice == 10) memo::showBoard();
     if (choice == 11) memo::quickNote();
     if (choice == 12) memo::compose(true);
+    if (choice == 13) memo::showBoard(true);
     if (choice == 9)
         toggleGlobal();
     if (choice == 8) {

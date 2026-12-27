@@ -1,5 +1,6 @@
 #pragma once
 #include "core.hpp"
+#include "rei_voice.hpp"
 #include <ctime>
 #include <optional>
 
@@ -11,6 +12,7 @@ struct Task {
     // Stable across Book copies while a modal dialog runs a nested message loop.
     inline static uint64_t serial = 0;
     uint64_t id = ++serial;
+    bool announced = false;
 };
 struct Draft {
     W text;
@@ -18,10 +20,14 @@ struct Draft {
     int index;
     time_t due;
 };
+struct Entry {
+    W when, action, text, reply;
+};
 struct Book {
     W note;
     vector<Task> tasks;
     optional<Draft> recovery;
+    vector<Entry> journal;
     bool top = false;
     int x = CW_USEDEFAULT, y = CW_USEDEFAULT;
 
@@ -70,6 +76,24 @@ W stamp(time_t value) {
     swprintf_s(buf, L"%04d-%02d-%02d  %02d:%02d", d.wYear, d.wMonth, d.wDay, d.wHour, d.wMinute);
     return buf;
 }
+W dayOf(time_t t) {
+    return stamp(t).substr(0, 10);
+}
+void record(Book &b, const W &action, const W &text, const string &scene = {}, time_t at = time(nullptr)) {
+    W when = stamp(at);
+    // Repeated typing updates the day's one manual snapshot, never a log of keystrokes.
+    if (action == L"便签快照") {
+        auto day = when.substr(0, 10);
+        auto old = find_if(b.journal.rbegin(), b.journal.rend(),
+                           [&](auto &e) { return e.action == action && e.when.starts_with(day); });
+        if (old != b.journal.rend())
+            b.journal.erase(next(old).base());
+    }
+    b.journal.push_back({when, action, text, scene.empty() ? W{} : rei::say(scene, b.journal.size())});
+}
+W taskText(const Task &t) {
+    return t.title + (t.due ? L"\r\n提醒时间  " + stamp(t.due) : W{});
+}
 Book readBook() {
     auto path = home / L"memo.json";
     Book b;
@@ -77,7 +101,7 @@ Book readBook() {
         return b;
     ifstream f(path, ios::binary);
     auto j = J::parse(f);
-    if (j.at("version") != 1 || !j.at("tasks").is_array())
+    if ((j.at("version") != 1 && j.at("version") != 2) || !j.at("tasks").is_array())
         throw runtime_error("memo format");
     b.note = wide(j.at("note"));
     b.top = j.at("top");
@@ -88,7 +112,20 @@ Book readBook() {
                   r.at("acknowledged").get<bool>()};
         if (task.title.empty() || task.due < 0 || (task.due && !localTime(task.due).wYear))
             throw runtime_error("memo task");
+        task.announced = r.value("announced", false);
         b.tasks.push_back(std::move(task));
+    }
+    if (j.at("version") == 2) {
+        if (!j.at("journal").is_array())
+            throw runtime_error("memo journal");
+        for (const auto &row : j.at("journal")) {
+            Entry e{wide(row.at("when")), wide(row.at("action")), wide(row.at("text")),
+                    wide(row.at("reply"))};
+            if (e.when.size() != 17 || e.when.find_first_not_of(L"0123456789- :") != W::npos ||
+                e.action.empty())
+                throw runtime_error("memo entry");
+            b.journal.push_back(std::move(e));
+        }
     }
     if (j.contains("draft")) {
         const auto &d = j.at("draft");
@@ -103,12 +140,18 @@ Book readBook() {
 }
 bool writeBook(const Book &b) {
     try {
-        J j = {{"version", 1}, {"note", utf(b.note)}, {"top", b.top}, {"x", b.x},
-               {"y", b.y},     {"tasks", J::array()}};
+        J j = {{"version", 2}, {"note", utf(b.note)}, {"top", b.top},         {"x", b.x},
+               {"y", b.y},     {"tasks", J::array()}, {"journal", J::array()}};
+        for (const auto &e : b.journal)
+            j["journal"].push_back({{"when", utf(e.when)},
+                                    {"action", utf(e.action)},
+                                    {"text", utf(e.text)},
+                                    {"reply", utf(e.reply)}});
         for (auto &t : b.tasks)
             j["tasks"].push_back({{"title", utf(t.title)},
                                   {"due", t.due},
                                   {"done", t.done},
+                                  {"announced", t.announced},
                                   {"acknowledged", t.acknowledged}});
         if (auto &draft = b.recovery)
             j["draft"] = {{"text", utf(draft->text)},

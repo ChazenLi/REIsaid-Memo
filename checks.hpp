@@ -357,6 +357,41 @@ int checks(W args) {
     {
         using namespace memo;
         check(!readConfig().automatic && readBook().tasks.empty(), "Memo starts offline with no tasks");
+        {
+            ofstream(home / L"memo.json") << R"({"version":1,"note":"legacy","top":true,"x":3,"y":4,"tasks":[{"title":"old","due":0,"done":false,"acknowledged":false}]})";
+            auto logbook = readBook();
+            check(logbook.note == L"legacy" && logbook.top && logbook.tasks[0].title == L"old" &&
+                  logbook.journal.empty(), "Memo upgrades v1 without fabricating history");
+            auto before = minute({2026, 5, 0, 15, 23, 59, 0, 0});
+            auto after = before + 60;
+            record(logbook, L"便签快照", L"first", {}, before);
+            record(logbook, L"便签快照", L"final", {}, before);
+            record(logbook, L"速记", L"清单\r\n# literal", "saved", before);
+            record(logbook, L"便签快照", L"tomorrow", {}, after);
+            check(writeBook(logbook), "Memo saves two days in one transaction");
+            auto loaded = readBook();
+            check(loaded.journal.size() == 3 && loaded.journal[0].text == L"final" &&
+                  loaded.journal[1].reply == logbook.journal[1].reply &&
+                  loaded.journal[2].when == L"2026-05-16  00:00", "Memo midnight and daily snapshot coalescing");
+            check(adjacentDay(loaded, L"2026-05-16", -1, L"2026-05-19") == L"2026-05-15" &&
+                  adjacentDay(loaded, L"2026-05-16", 1, L"2026-05-19") == L"2026-05-19",
+                  "Memo navigation skips empty days but includes today");
+            W md = journalMarkdown(loaded, L"2026-05-15");
+            auto path = home / L"daily.md";
+            check(notes::writeNote(path, md) && md.find(L"23:59") != W::npos &&
+                  md.find(L"    # literal") != W::npos && md.find(L"tomorrow") == W::npos &&
+                  md.find(L"绫波丽") != W::npos, "Memo Markdown contains only selected day and literal multiline text");
+            fs::remove(path);
+            fs::create_directory(home / L"memo.tmp");
+            record(loaded, L"速记", L"must not persist", "saved", after);
+            check(!writeBook(loaded) && readBook().journal.size() == 3, "Memo failed save publishes no ghost events");
+            fs::remove(home / L"memo.tmp");
+            fs::remove(home / L"memo.json");
+            auto lines = rei::parse("night=a\nnight=b\n# comment\nbad\nempty= \n");
+            check(lines.size() == 1 && lines.at("night").size() == 2 && rei::load().size() >= 23 &&
+                  !rei::greeting(localTime(before)).empty() && !rei::greeting(localTime(before - 12*3600)).empty(),
+                  "Memo embedded dialogue, local overrides and time slots");
+        }
         auto now = time(nullptr);
         auto date = localTime(now);
         check(minute(date) == now - now%60, "Memo local date and time");
@@ -411,6 +446,25 @@ int checks(W args) {
             SendMessageW(editor, WM_CLOSE, 0, 0);
             SendMessageW(item(Note), EM_REPLACESEL, TRUE, LPARAM(L"原便签"));
             check(spin([] { return !dirty; }) && readBook().note == L"原便签", "Memo typing autosaves");
+            check(readBook().journal.size() == 1 && book.journal.front().text == L"原便签",
+                  "Memo direct editing records a snapshot");
+            talk(1);
+            check(book.journal.size() == 2 && readBook().journal.back().reply == response &&
+                  !response.empty() && book.journal.back().text == L"有点累了。", "Memo dialogue recorded with the actual reply");
+            showBoard(true);
+            check(historyOpen && IsWindowVisible(item(Entries)) && !IsWindowVisible(item(Note)) &&
+                  textOf(item(Body)).find(response) != W::npos, "Memo daily page shows the chosen conversation");
+            SendMessageW(item(Timeline), BM_CLICK, 0, 0);
+            check(!historyOpen && IsWindowVisible(item(Note)) && !IsWindowVisible(item(Entries)),
+                  "Memo returns to current note");
+            showBoard(true);
+            todayKey = L"2026-01-01";
+            loadDay(todayKey);
+            SendMessageW(board, WM_TIMER, clockTimer, 0);
+            check(journalDay == dayOf(time(nullptr)) && SendMessageW(item(Entries), LB_GETCOUNT, 0, 0) == 2,
+                  "Memo midnight follows today without inventing events");
+            setPage(false);
+            SendMessageW(board, WM_CLOSE, 0, 0);
             SendMessageW(mainWin, WM_HOTKEY, 6, 0);
             check(IsWindowVisible(editor) && !taskMode && owns(item(Input)), "Memo Alt+N opens private quick note");
             SetWindowTextW(item(Input), L"会议记录");
@@ -454,6 +508,12 @@ int checks(W args) {
                 auto focus = GetFocus();
                 book.tasks.front().due = now-60;
                 check(spin([] { return IsWindowVisible(alert) && ringing == 0; }), "Memo timer works with hidden board");
+                auto entriesBefore = book.journal.size();
+                check(book.journal.back().action == L"提醒" && readBook().tasks[0].announced &&
+                      alertLine == book.journal.back().reply, "Memo first due event persists the displayed line");
+                updateTasks(0);
+                check(book.journal.size() == entriesBefore && ringing == 0,
+                      "Memo active reminder refresh cannot log twice");
                 check((GetWindowLongW(alert, GWL_EXSTYLE) & WS_EX_TOPMOST) && focus == item(Input) &&
                       GetFocus() == focus, "Memo topmost reminder leaves keyboard focus in quick note");
                 RECT ball{}, popup{}, overlap{};
@@ -474,6 +534,8 @@ int checks(W args) {
                 SendMessageW(editor, WM_CLOSE, 0, 0);
                 SendMessageW(item(Later), BM_CLICK, 0, 0);
                 check(!IsWindowVisible(alert) && readBook().tasks.front().due >= now+600, "Memo snooze persists");
+                check(book.journal.back().action == L"推迟" && !book.tasks[0].announced,
+                      "Memo snooze permits one new reminder event");
                 SendMessageW(item(Toggle), BM_CLICK, 0, 0);
                 check(readBook().tasks.front().done && book.nextDue(now+7200) < 0 && pendingCount() == 0,
                       "Memo completion clears badge and stops alerts");
@@ -524,6 +586,9 @@ int checks(W args) {
                 SendMessageW(item(Remove), BM_CLICK, 0, 0);
                 KillTimer(nullptr, answer);
                 auto after = readBook();
+                check(after.journal.back().action == L"删除" && after.journal.back().text == L"不需要提醒" &&
+                      any_of(after.journal.begin(), after.journal.end(), [](auto &e) { return e.action == L"完成"; }),
+                      "Memo deletion keeps previous activity and records correct task");
                 check(!after.tasks.empty() && after.tasks.front().title == L"新任务" &&
                       none_of(after.tasks.begin(), after.tasks.end(), [](auto &t){ return t.title == L"不需要提醒"; }),
                       "Memo delete targets original task after concurrent insert");
