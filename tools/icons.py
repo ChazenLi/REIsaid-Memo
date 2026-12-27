@@ -1,99 +1,212 @@
-"""Generate REIsaid entry-plug icons with Python 3 and Pillow."""
+"""Generate REIsaid Twin-Zero 00 icons with Python 3 and Pillow."""
+from functools import lru_cache
 from io import BytesIO
 from pathlib import Path
 from struct import pack
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
 ASSETS = Path(__file__).resolve().parents[1] / 'assets'
 PALETTES = {
-    'reisaid': ('#ff8080', '#ff373c', '#ab0f29'),
-    'reading': ('#a6faff', '#17bfff', '#006cca'),
-    'done': ('#9bffe0', '#00d69c', '#007777'),
-    'warning': ('#fff293', '#ffb514', '#cc5400'),
+    'reisaid': ('#ffb5b8', '#ff424b', '#b8142d'),
+    'reading': ('#c4faff', '#1ec8ff', '#0072cc'),
+    'done': ('#b8ffe8', '#00db9f', '#007a73'),
+    'warning': ('#fff4ad', '#ffb618', '#c25a00'),
 }
 
 
-def render(size, colors):
-    # Draw in plug coordinates before placing it on the diagonal of the tile.
+def hex_rgb(color):
+    color = color.lstrip('#')
+    return tuple(int(color[i:i + 2], 16) for i in (0, 2, 4))
+
+
+def interp_stops(t, stops):
+    if t <= stops[0][0]:
+        return stops[0][1]
+    if t >= stops[-1][0]:
+        return stops[-1][1]
+    for (t0, c0), (t1, c1) in zip(stops, stops[1:]):
+        if t <= t1:
+            u = (t - t0) / (t1 - t0)
+            return tuple(int(round(c0[k] + (c1[k] - c0[k]) * u)) for k in range(3))
+    return stops[-1][1]
+
+
+def linear_gradient(size, p0, p1, stops):
+    g = 256
+    rgb_stops = [(pos, hex_rgb(col)) for pos, col in stops]
+    x0, y0 = p0[0] * g, p0[1] * g
+    dx, dy = (p1[0] - p0[0]) * g, (p1[1] - p0[1]) * g
+    denom = dx * dx + dy * dy
+    buf = bytearray(g * g * 3)
+    idx = 0
+    for y in range(g):
+        vy = y - y0
+        for x in range(g):
+            r, gr, b = interp_stops(((x - x0) * dx + vy * dy) / denom, rgb_stops)
+            buf[idx] = r
+            buf[idx + 1] = gr
+            buf[idx + 2] = b
+            idx += 3
+    img = Image.frombytes('RGB', (g, g), bytes(buf))
+    if size != g:
+        img = img.resize((size, size), Image.Resampling.BILINEAR)
+    return img.convert('RGBA')
+
+
+def radial_sheen(size, center, radius, color, max_alpha):
+    g = 256
+    cx, cy = center[0] * g, center[1] * g
+    rad = radius * g
+    r, gr, b = hex_rgb(color)
+    buf = bytearray(g * g * 4)
+    idx = 0
+    for y in range(g):
+        dy = y - cy
+        for x in range(g):
+            dx = x - cx
+            dist = (dx * dx + dy * dy) ** 0.5 / rad
+            a = max(0.0, 1.0 - dist) ** 1.4 * max_alpha
+            buf[idx] = r
+            buf[idx + 1] = gr
+            buf[idx + 2] = b
+            buf[idx + 3] = int(round(a * 255))
+            idx += 4
+    img = Image.frombytes('RGBA', (g, g), bytes(buf))
+    if size != g:
+        img = img.resize((size, size), Image.Resampling.BILINEAR)
+    return img
+
+
+def sample_cubic(p0, p1, p2, p3, steps=36):
+    pts = []
+    for i in range(1, steps + 1):
+        t = i / steps
+        mt = 1.0 - t
+        x = mt**3 * p0[0] + 3 * mt**2 * t * p1[0] + 3 * mt * t**2 * p2[0] + t**3 * p3[0]
+        y = mt**3 * p0[1] + 3 * mt**2 * t * p1[1] + 3 * mt * t**2 * p2[1] + t**3 * p3[1]
+        pts.append((x, y))
+    return pts
+
+
+def ring_mask(side, scale, ox, oy, outer_cmds, inner_cmds):
+    def eval_path(cmds):
+        pts = [((cmds[0][0] + ox) * scale, (cmds[0][1] + oy) * scale)]
+        cur = cmds[0]
+        for seg in cmds[1:]:
+            if len(seg) == 1:
+                cur = seg[0]
+                pts.append(((cur[0] + ox) * scale, (cur[1] + oy) * scale))
+            else:
+                p1, p2, p3 = seg
+                for px, py in sample_cubic(cur, p1, p2, p3):
+                    pts.append(((px + ox) * scale, (py + oy) * scale))
+                cur = p3
+        return pts
+
+    outer = Image.new('L', (side, side), 0)
+    ImageDraw.Draw(outer).polygon(eval_path(outer_cmds), fill=255)
+    inner = Image.new('L', (side, side), 0)
+    ImageDraw.Draw(inner).polygon(eval_path(inner_cmds), fill=255)
+    return ImageChops.subtract(outer, inner)
+
+
+def zero_geometry(tiny):
+    left_outer = [
+        (-44, -54), ((-24, -54), (-10, -40), (-10, -20)), ((-10, 20),),
+        ((-10, 40), (-24, 54), (-44, 54)), ((-64, 54), (-78, 40), (-78, 20)),
+        ((-78, -20),), ((-78, -40), (-64, -54), (-44, -54)),
+    ]
+    right_outer = [
+        (44, -54), ((64, -54), (78, -40), (78, -20)), ((78, 24),),
+        ((78, 38), (80, 49), (84, 57)), ((86, 61), (81, 65), (74, 62)),
+        ((64, 57), (55, 54), (44, 54)), ((24, 54), (10, 40), (10, 20)),
+        ((10, -20),), ((10, -40), (24, -54), (44, -54)),
+    ]
+    if tiny:
+        left_inner = [
+            (-44, -28), ((-36, -28), (-33, -23), (-33, -16)), ((-33, 16),),
+            ((-33, 23), (-36, 28), (-44, 28)), ((-52, 28), (-55, 23), (-55, 16)),
+            ((-55, -16),), ((-55, -23), (-52, -28), (-44, -28)),
+        ]
+        right_inner = [
+            (44, -28), ((52, -28), (55, -23), (55, -16)), ((55, 16),),
+            ((55, 23), (52, 28), (44, 28)), ((36, 28), (33, 23), (33, 16)),
+            ((33, -16),), ((33, -23), (36, -28), (44, -28)),
+        ]
+    else:
+        left_inner = [
+            (-44, -31), ((-36, -31), (-32, -26), (-32, -18)), ((-32, 18),),
+            ((-32, 26), (-36, 31), (-44, 31)), ((-52, 31), (-56, 26), (-56, 18)),
+            ((-56, -18),), ((-56, -26), (-52, -31), (-44, -31)),
+        ]
+        right_inner = [
+            (44, -31), ((52, -31), (56, -26), (56, -18)), ((56, 18),),
+            ((56, 26), (52, 31), (44, 31)), ((36, 31), (32, 26), (32, 18)),
+            ((32, -18),), ((32, -26), (36, -31), (44, -31)),
+        ]
+    return (left_outer, left_inner), (right_outer, right_inner)
+
+
+@lru_cache(maxsize=2)
+def base_canvas(tiny):
     scale = 4
     side = 256 * scale
-    tiny = size <= 32
+    bg = linear_gradient(side, (0.12, 0.06), (0.88, 0.94),
+                         [(0.0, '#1e58b8'), (0.52, '#113575'), (1.0, '#091b3f')])
+    bg = Image.alpha_composite(bg, radial_sheen(side, (0.28, 0.20), 0.72, '#60a8ff', 0.22))
+    tile = Image.new('L', (side, side), 0)
+    ImageDraw.Draw(tile).rounded_rectangle(
+        (6 * scale, 6 * scale, 250 * scale - 1, 250 * scale - 1),
+        radius=56 * scale, fill=255)
+    bg.putalpha(tile)
+    rim = Image.new('RGBA', (side, side), (0, 0, 0, 0))
+    ImageDraw.Draw(rim).rounded_rectangle(
+        (7.5 * scale, 7.5 * scale, 248.5 * scale - 1, 248.5 * scale - 1),
+        radius=54.5 * scale, outline=(166, 220, 255, 56), width=int(round(2.5 * scale)))
+    bg = Image.alpha_composite(bg, rim)
+
+    ox, oy = (128.0, 128.0) if tiny else (128.0, 126.0)
+    left_cmds, right_cmds = zero_geometry(tiny)
+    left_mask = ring_mask(side, scale, ox, oy, *left_cmds)
+    right_mask = ring_mask(side, scale, ox, oy, *right_cmds)
+
+    if not tiny:
+        combined = ImageChops.lighter(left_mask, right_mask)
+        shadow = Image.new('RGBA', (side, side), (4, 13, 34, 115))
+        shadow.putalpha(combined.point(lambda a: int(a * 0.45)))
+        shifted = Image.new('RGBA', (side, side), (0, 0, 0, 0))
+        shifted.paste(shadow, (0, 6 * scale))
+        bg = Image.alpha_composite(bg, shifted.filter(ImageFilter.GaussianBlur(radius=6 * scale)))
+
+    white = linear_gradient(side, (0.18, 0.08), (0.82, 0.94),
+                            [(0.0, '#ffffff'), (0.62, '#edf5ff'), (1.0, '#c6dcf7')])
+    white.putalpha(left_mask)
+    return bg, white, right_mask
+
+
+@lru_cache(maxsize=8)
+def master_render(tiny, colors):
+    scale = 4
+    side = 256 * scale
     light, core, dark = colors
-    ink = '#071832'
-    base = Image.new('RGBA', (side, side))
-    draw = ImageDraw.Draw(base)
-
-    def box(a, b, c, d):
-        return a*scale, b*scale, c*scale-1, d*scale-1
-
-    def rect(a, b, c, d, fill, r=0):
-        draw.rounded_rectangle(box(a, b, c, d), radius=r*scale, fill=fill)
-
-    def poly(points, fill):
-        draw.polygon([(x*scale, y*scale) for x, y in points], fill)
-
-    rect(0, 0, 256, 256, '#102955', 54)
-    tile = base.getchannel('A')
-    poly([(0,0),(256,0),(0,256)], '#183e80')
-    poly([(0,0),(172,0),(0,172)], '#2054a7')
-    poly([(256,256),(256,108),(108,256)], '#0b1c3b')
+    bg, white, right_mask = base_canvas(tiny)
+    canvas = bg.copy()
     if not tiny:
-        for x in [26, 43, 60]:
-            poly([(x,48),(x+12,26),(x+22,26),(x+10,48)], '#8bd8ff')
-        for x in [182, 199, 216]:
-            poly([(x,230),(x+12,208),(x+22,208),(x+10,230)], '#376299')
-    base.putalpha(tile)
+        r, g, b = hex_rgb(core)
+        glow = Image.new('RGBA', (side, side), (r, g, b, 255))
+        glow.putalpha(right_mask.point(lambda a: int(a * 0.50)))
+        canvas = Image.alpha_composite(canvas, glow.filter(ImageFilter.GaussianBlur(radius=7 * scale)))
+    canvas = Image.alpha_composite(canvas, white)
+    accent = linear_gradient(side, (0.18, 0.08), (0.82, 0.94),
+                             [(0.0, light), (0.48, core), (1.0, dark)])
+    accent.putalpha(right_mask)
+    return Image.alpha_composite(canvas, accent)
 
-    # A stepped locking collar, continuous white cylinder and graphite end cap.
-    plug = Image.new('RGBA', (320*scale, 320*scale))
-    draw = ImageDraw.Draw(plug)
-    rect(15, 132, 58, 188, ink, 8)
-    rect(18, 136, 47, 184, '#9db9d9', 5)
-    rect(18, 140, 48, 155, '#eefaff', 4)
-    rect(28, 122, 63, 198, ink, 6)
-    rect(32, 126, 46, 194, '#b5d3ef', 3)
-    rect(32, 129, 46, 153, '#ffffff', 2)
-    rect(53, 121, 283, 199, ink, 11)
-    rect(218, 121, 303, 199, ink, 36)
-    rect(222, 126, 298, 194, '#4c6b8d', 33)
-    rect(227, 132, 294, 189, '#14233b', 28)
-    rect(229, 137, 289, 150, '#6b8bb0', 6)
-    rect(56, 126, 270, 194, '#88aace', 6)
-    rect(56, 127, 270, 184, '#c7dcef', 5)
-    rect(56, 129, 270, 171, '#f5fbff', 4)
-    rect(56, 138, 270, 150, '#ffffff')
-    rect(56, 126, 69, 194, '#8bb2d4', 2)
-    rect(56, 137, 69, 163, '#eaf7ff')
-    if not tiny:
-        rect(74, 126, 78, 194, '#55769b')
-        rect(83, 126, 88, 194, '#92b2ce')
-        rect(192, 126, 195, 194, '#7294b9')
-        rect(203, 126, 206, 194, '#7294b9')
-        # Stencilled twin zeroes, no dependency on installed fonts.
-        for x in [105, 141]:
-            rect(x, 136, x+30, 178, ink, 8)
-            rect(x+9, 144, x+21, 170, '#ecf6ff', 3)
-        rect(99, 184, 177, 187, '#6184a6')
-        rect(95, 113, 151, 126, ink, 5)
-        rect(103, 116, 143, 120, '#8db6dd')
-        rect(129, 194, 185, 204, ink, 4)
-        rect(140, 197, 176, 200, '#6593bf')
-    # The status band widens for notification-area sizes.
-    start = 170 if tiny else 214
-    rect(start-4, 121, 265, 199, ink, 4)
-    rect(start, 124, 261, 196, dark, 3)
-    rect(start, 126, 261, 181, core, 2)
-    rect(start, 135, 261, 146, light)
-    if not tiny:
-        rect(249, 124, 253, 196, ink)
-        rect(261, 127, 272, 193, '#a0c2df')
-        rect(261, 134, 272, 167, '#f8feff')
-        rect(220, 152, 244, 169, ink, 3)
-        rect(224, 156, 240, 161, '#ffeeae')
-    plug = plug.rotate(45, Image.Resampling.BICUBIC)
-    base.alpha_composite(plug, (-32*scale, -32*scale))
-    return base.resize((size, size), Image.Resampling.LANCZOS)
+
+def render(size, colors):
+    # Use thicker strokes at <= 24 px so the twin zeroes stay crisp in the tray.
+    return master_render(size <= 24, colors).resize((size, size), Image.Resampling.LANCZOS)
 
 
 def make_ico(path, sizes, colors):
@@ -118,7 +231,7 @@ if __name__ == '__main__':
             sizes += [96, 128, 256]
             render(512, palette).save(ASSETS / 'reisaid.png')
         make_ico(ASSETS / (name + '.ico'), sizes, palette)
-    strip = Image.new('RGBA', (4*128, 128))
+    strip = Image.new('RGBA', (4 * 128, 128))
     for i, palette in enumerate(PALETTES.values()):
-        strip.paste(render(108, palette), (10+128*i, 10))
+        strip.paste(render(108, palette), (10 + 128 * i, 10))
     strip.save(ASSETS.parent / 'tray.png')
