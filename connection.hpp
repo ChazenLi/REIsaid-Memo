@@ -6,14 +6,32 @@ W baseURL(W s) {
     s = trim(s);
     while (s.ends_with(L"/"))
         s.pop_back();
-    if (s.ends_with(L"/chat/completions"))
-        s.resize(s.size() - 17);
+    for (W suffix : {L"/chat/completions", L"/models"})
+        if (s.ends_with(suffix)) s.resize(s.size() - suffix.size());
     if (!s.empty() && s.find(L"/", s.find(L"://") == W::npos ? 0 : s.find(L"://") + 3) == W::npos)
         s += L"/v1";
     return s;
 }
-W checkModels(const Config &c) {
+struct ModelList {
+    W label;
+    vector<W> ids;
+};
+W validateEndpoint(const W &url, const W &key) {
+    if (url.empty() || url.find_first_of(L" \r\n\t?#\\") != W::npos || key.find_first_of(L"\r\n") != W::npos)
+        return L"请检查接口地址与密钥格式";
+    URL_COMPONENTS u{};
+    u.dwStructSize = sizeof u;
+    u.dwHostNameLength = u.dwUserNameLength = u.dwPasswordLength = DWORD(-1);
+    if (!WinHttpCrackUrl(url.c_str(), 0, 0, &u) || !u.dwHostNameLength || u.dwUserNameLength || u.dwPasswordLength)
+        return L"请输入完整的 HTTPS 接口地址";
+    W host = lower(W(u.lpszHostName, u.dwHostNameLength));
+    if (u.nScheme != INTERNET_SCHEME_HTTPS && !(u.nScheme == INTERNET_SCHEME_HTTP &&
+        (host == L"localhost" || host == L"127.0.0.1"))) return L"远程服务必须使用 HTTPS";
+    return {};
+}
+W checkModels(const Config &c, vector<W> &ids) {
     W url = baseURL(c.url) + L"/models";
+    if (auto error = validateEndpoint(url, c.key); !error.empty()) return error;
     URL_COMPONENTS parts{};
     parts.dwStructSize = sizeof parts;
     parts.dwHostNameLength = parts.dwUrlPathLength = parts.dwUserNameLength = parts.dwPasswordLength =
@@ -25,7 +43,7 @@ W checkModels(const Config &c) {
     bool tls = parts.nScheme == INTERNET_SCHEME_HTTPS;
     if (!tls && host != L"localhost" && host != L"127.0.0.1")
         return L"远程服务必须使用 HTTPS";
-    Net session{WinHttpOpen(L"REIsaid/0.14.2", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, nullptr, nullptr, 0)};
+    Net session{WinHttpOpen(L"REIsaid/0.16", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, nullptr, nullptr, 0)};
     if (!session.h)
         return L"无法初始化网络";
     WinHttpSetTimeouts(session.h, 4000, 6000, 6000, 12000);
@@ -63,35 +81,32 @@ W checkModels(const Config &c) {
     auto models = J::parse(body);
     if (!models.contains("data") || !models["data"].is_array())
         return L"无法识别模型列表";
-    bool text = false, vision = false;
     for (const auto &m : models["data"]) {
-        auto id = m.value("id", string{});
-        if (id == utf(c.model))
-            text = true;
-        if (id == utf(c.vision.empty() ? c.model : c.vision))
-            vision = true;
+        if (!m.is_object() || !m.contains("id") || !m["id"].is_string()) continue;
+        auto id = wide(m["id"].get<string>());
+        if (!id.empty() && id.size() <= 256 && id.find_first_of(L"\r\n\t") == W::npos && id.find(L'\0') == W::npos)
+            ids.push_back(id);
+        if (ids.size() >= 4096) break;
     }
-    if (c.model.empty())
-        return L"已连接，请填写模型名称";
-    if (!text)
-        return L"已连接，未列出文字模型";
-    if (!vision)
-        return L"已连接，未列出视觉模型";
-    return L"已连接  ·  已找到配置的模型";
+    sort(ids.begin(), ids.end());
+    ids.erase(unique(ids.begin(), ids.end()), ids.end());
+    if (ids.empty()) return L"未列出模型，请手动填写模型 ID";
+    return L"已获取 " + to_wstring(ids.size()) + L" 个模型，可下拉选择或手填";
 }
 void ping(Config c) {
     c.apps.clear();
     auto id = ++checkId;
     SetDlgItemTextW(settings, 40, L"正在检查模型列表…");
+    EnableWindow(GetDlgItem(settings, 41), FALSE);
     std::thread([id, c = std::move(c)] {
-        W label;
+        auto result = make_unique<ModelList>();
         try {
-            label = checkModels(c);
+            result->label = checkModels(c, result->ids);
         } catch (...) {
-            label = L"服务回复格式不兼容";
+            result->ids.clear();
+            result->label = L"无法读取模型列表，可手动填写模型 ID";
         }
-        auto p = new W(std::move(label));
-        if (!PostMessageW(settings, connectionMessage, id, (LPARAM)p))
-            delete p;
+        if (PostMessageW(settings, connectionMessage, id, (LPARAM)result.get()))
+            result.release();
     }).detach();
 }

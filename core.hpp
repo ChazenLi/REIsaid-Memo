@@ -79,8 +79,31 @@ Lang language(W s) {
 struct Rule {
     bool enabled = true, context = false, copy = true;
 };
-constexpr const wchar_t *portraitNames[] = {L"薄紫回眸", L"水彩微笑", L"冬日围巾", L"晴空侧颜", L"迎风回首"};
+constexpr int smallPortraitCount = 5;
+constexpr const wchar_t *portraitNames[] = {
+    L"薄紫回眸", L"水彩微笑", L"冬日围巾", L"晴空侧颜", L"迎风回首",
+    L"月下长枪", L"课间", L"掌中星球", L"蓝夜倒影", L"白昼",
+    L"面具", L"紫罗兰", L"光之翼", L"雪原", L"星尘",
+    L"绯月", L"废墟", L"静水", L"座舱", L"晴日"};
 constexpr int portraitCount = static_cast<int>(std::size(portraitNames));
+constexpr const char *efforts[] = {"", "none", "minimal", "low", "medium", "high", "xhigh"};
+constexpr const wchar_t *effortNames[] = {L"模型默认", L"关闭 · none", L"极低 · minimal", L"低 · low", L"中 · medium", L"高 · high", L"极高 · xhigh"};
+static_assert(size(efforts) == size(effortNames));
+int effortIndex(const string &value) {
+    for (int i = 0; i < int(size(efforts)); ++i)
+        if (value == efforts[i]) return i;
+    return 0;
+}
+constexpr int frameSizes[] = {68, 136, 208, 304, 384};
+constexpr int cycleSeconds[] = {5, 10, 15, 30, 60, 300, 600};
+int intervalIndex(const J &j) {
+    // Version 0.15 used an index into [30, 60, 300, 600]. Store seconds from now on.
+    int seconds = j.value("cycleSeconds", 10);
+    if (!j.contains("cycleSeconds") && j.contains("interval"))
+        return 3 + clamp(j.value("interval", 0), 0, 3);
+    auto it = find(begin(cycleSeconds), end(cycleSeconds), seconds);
+    return it == end(cycleSeconds) ? 1 : int(it - begin(cycleSeconds));
+}
 struct Config {
     W url = L"https://api.openai.com/v1", key, model, vision;
     map<W, Rule> apps;
@@ -91,6 +114,8 @@ struct Config {
     }
     int portrait = 0;
     bool rotatePortrait = true;
+    int frame = 0, interval = 1, effort = 0, deepEffort = 0;
+    W album;
 };
 Config cfg;
 fs::path home;
@@ -133,6 +158,8 @@ void save(const Config &c) {
     fs::create_directories(home);
     J j = {{"url", utf(c.url)},       {"key", protect(c.key)},    {"text", utf(c.model)},
            {"vision", utf(c.vision)}, {"automatic", c.automatic}, {"motion", c.motion},
+           {"frame", c.frame}, {"cycleSeconds", cycleSeconds[c.interval]}, {"album", utf(c.album)},
+           {"effort", efforts[c.effort]}, {"deepEffort", efforts[c.deepEffort]},
            {"portraitIndex", c.portrait}, {"rotatePortrait", c.rotatePortrait}, {"apps", J::object()}};
     for (auto &[path, r] : c.apps)
         j["apps"][utf(path)] = {r.enabled, r.context, r.copy};
@@ -154,6 +181,11 @@ Config readConfig() {
     // The pre-0.14 "portrait" field refers to a different set of images.
     c.portrait = clamp(j.value("portraitIndex", 0), 0, portraitCount - 1);
     c.rotatePortrait = j.value("rotatePortrait", true);
+    c.frame = clamp(j.value("frame", 0), 0, int(size(frameSizes)) - 1);
+    c.interval = intervalIndex(j);
+    c.album = wide(j.value("album", string{}));
+    c.effort = effortIndex(j.value("effort", string{}));
+    c.deepEffort = effortIndex(j.value("deepEffort", string{}));
     c.url = wide(j.at("url"));
     c.key = unprotect(j.at("key"));
     c.model = wide(j.at("text"));
@@ -279,15 +311,15 @@ W translate(const Job &j, const Config &c, bool stream = true, bool *valid = nul
              J{{"type", "image_url"}, {"image_url", {{"url", "data:image/png;base64," + utf(j.image)}}}}});
     J messages =
         J::array({J{{"role", "system"}, {"content", sys}}, J{{"role", "user"}, {"content", content}}});
-    auto body = J{
-        {"model", utf(j.image.empty() || c.vision.empty() ? c.model : c.vision)},
-        {"messages", messages},
-        {"stream",
-         stream}}.dump();
-    Net session{WinHttpOpen(L"REIsaid/0.14.2", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, nullptr, nullptr, 0)};
+    J request = {{"model", utf(j.image.empty() || c.vision.empty() ? c.model : c.vision)},
+                 {"messages", messages}, {"stream", stream}};
+    int effort = j.deep || j.example ? c.deepEffort : c.effort;
+    if (effort) request["reasoning_effort"] = efforts[effort];
+    auto body = request.dump();
+    Net session{WinHttpOpen(L"REIsaid/0.16", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, nullptr, nullptr, 0)};
     if (!session.h)
         return fail(Fault::Network, L"网络初始化失败。");
-    WinHttpSetTimeouts(session.h, 6000, 8000, 15000, 55000);
+    WinHttpSetTimeouts(session.h, 6000, 8000, 15000, effort >= 4 ? 120000 : 55000);
     Net conn{WinHttpConnect(session.h, host.c_str(), u.nPort, 0)};
     Net req{conn.h ? WinHttpOpenRequest(conn.h, L"POST", path.c_str(), nullptr, nullptr, nullptr,
                                         tls ? WINHTTP_FLAG_SECURE : 0)
@@ -312,11 +344,15 @@ W translate(const Job &j, const Config &c, bool stream = true, bool *valid = nul
         return fail(Fault::Access, L"授权失败，请检查 API 密钥及模型权限。");
     if (status == 429)
         return fail(Fault::Limited, L"请求受限，请检查额度或稍后重试。");
-    if (status == 400 && stream) {
+    if (status == 400 || status == 422) {
         char err[4096]{};
-        if (WinHttpReadData(req.h, err, sizeof(err) - 1, &n) &&
-            string_view(err, n).find("stream") != string_view::npos)
-            return translate(j, c, false, valid, fault);
+        if (WinHttpReadData(req.h, err, sizeof(err), &n)) {
+            string_view reason(err, n);
+            if (effort && reason.find("reasoning") != string_view::npos)
+                return fail(Fault::Local, L"服务不接受此推理档位，请在模型设置中改为「模型默认」。");
+            if (status == 400 && stream && reason.find("stream") != string_view::npos)
+                return translate(j, c, false, valid, fault);
+        }
     }
     if (status != 200)
         return L"请求失败 HTTP " + to_wstring(status) +

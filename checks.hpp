@@ -14,6 +14,19 @@ int checks(W args) {
               get(4) == L"vision",
           "settings read/write");
     check((GetWindowLongW(field(2), GWL_STYLE) & ES_PASSWORD) != 0, "masked key");
+    check(!appsLoaded && !appPage && !IsWindowVisible(field(10)), "no discovery on model page");
+    check(validateEndpoint(L"https://example.org/v1", L"").empty() &&
+          validateEndpoint(L"http://127.0.0.1:11434/v1", L"").empty() &&
+          !validateEndpoint(L"http://example.org/v1", L"").empty() &&
+          !validateEndpoint(L"https://example.org/?secret=1", L"").empty() &&
+          !validateEndpoint(L"https://example.org/v1", L"a\nb").empty(), "endpoint validation");
+    fillModels({L"a", L"b"});
+    check(get(3) == L"text" && get(4) == L"vision" && SendMessageW(field(4), CB_GETCOUNT, 0, 0) == 2,
+          "editable model lists preserve user IDs");
+    auto stale = checkId;
+    setField(1, L"https://other.example.org/v1");
+    SendMessageW(settings, connectionMessage, stale, (LPARAM)new ModelList{L"stale", {L"wrong-model"}});
+    check(get(40) != L"stale" && !SendMessageW(field(3), CB_GETCOUNT, 0, 0), "reject stale model list");
     // Exercise the real Windows accessibility provider on our own controls only.
     SetWindowPos(settings, HWND_BOTTOM, -30000, -30000, 0, 0, SWP_NOACTIVATE | SWP_NOSIZE | SWP_SHOWWINDOW);
     LoadLibraryW(L"msftedit.dll");
@@ -116,8 +129,22 @@ int checks(W args) {
         UINT w = 0, h = 0;
         auto p = portraitPixels(i);
         check(p && SUCCEEDED(p->GetSize(&w, &h)) && w == h && w >= 78, "portrait resource " + to_string(i));
+        if (i >= smallPortraitCount) {
+            auto print = galleryPixels(i);
+            check(print && SUCCEEDED(print->GetSize(&w, &h)) && w == 768 && h == 768,
+                  "HD frame " + to_string(i));
+        }
     }
     check(cfg.rotatePortrait && cfg.portrait == 0, "new profile rotates from the first portrait");
+    check(cycleSeconds[intervalIndex(J::object())] == 10 && cycleSeconds[intervalIndex(J{{"interval",0}})] == 30 &&
+          cycleSeconds[intervalIndex(J{{"interval",3}})] == 600 && cycleSeconds[intervalIndex(J{{"cycleSeconds",5}})] == 5,
+          "fast cycle default and legacy interval migration");
+    cfg.frame = 4;
+    check(nextPortrait() == smallPortraitCount, "large frame skips legacy thumbnails");
+    cfg.portrait = portraitCount - 1;
+    SendMessageW(mainWin, WM_TIMER, portraitTimer, 0);
+    check(cfg.portrait == smallPortraitCount && draft.portrait == smallPortraitCount, "HD gallery timer wraps");
+    cfg.frame = 0;
     switchPortrait(portraitCount - 1, true, true);
     SendMessageW(mainWin, WM_TIMER, portraitTimer, 0);
     check(cfg.portrait == 0 && draft.portrait == 0 && readConfig().portrait == portraitCount - 1,
@@ -128,8 +155,16 @@ int checks(W args) {
           "manual portrait stays fixed after stale timer");
     draft.motion = false;
     draft.portrait = 2;
+    draft.frame = 2;
+    draft.interval = 1;
+    draft.album = L"C:\\fixture\\pictures";
+    draft.effort = 3;
+    draft.deepEffort = 5;
     save(draft);
     auto saved = readConfig();
+    check(saved.album == draft.album && saved.frame == 2 && saved.interval == 1 && saved.effort == 3 &&
+          saved.deepEffort == 5, "album, size, interval and reasoning persistence");
+    check(effortIndex("unknown") == 0 && effortIndex("none") == 1, "unknown effort falls back to default");
     check(!saved.motion, "motion preference roundtrip");
     check(tray.hIcon != nullptr, "REIsaid icon resource");
     check(trayResource(State::Ready) == 1 && trayResource(State::Skipped) == 1 &&
@@ -170,6 +205,7 @@ int checks(W args) {
         ifstream file(home / L"settings.json");
         file >> legacy;
     }
+    for (auto fieldName : {"frame", "album", "cycleSeconds", "effort", "deepEffort"}) legacy.erase(fieldName);
     legacy.erase("portraitIndex");
     legacy.erase("rotatePortrait");
     legacy["portrait"] = 2;
@@ -181,7 +217,8 @@ int checks(W args) {
         file << legacy;
     }
     cfg = readConfig();
-    check(cfg.rotatePortrait && cfg.portrait == 0, "old portraits migrate to the new rotating set");
+    check(cfg.rotatePortrait && cfg.portrait == 0 && !cfg.frame && cfg.album.empty() &&
+          !cfg.effort && !cfg.deepEffort, "legacy settings preserve default request behavior");
     check(cfg.allows(synthetic) && !cfg.apps.at(synthetic).context && !cfg.apps.at(synthetic).copy &&
               cfg.apps.at(L"reader.exe").context,
           "legacy discovery migration keeps copy opt-out and existing context");
@@ -191,6 +228,20 @@ int checks(W args) {
     SendMessageW(mainWin, WM_HOTKEY, 3, 0);
     check(cfg.allows(L"reader.exe") && cfg.allows(L"new.exe") && readConfig().automatic,
           "Alt P resumes globally");
+    quitSettings();
+    editSettings();
+    check(!appsLoaded && !IsWindowVisible(field(10)) && IsWindowVisible(field(3)),
+          "open model page without application enumeration");
+    fillModels({L"a-model", L"b-model"});
+    SendMessageW(field(3), CB_SETCURSEL, 1, 0);
+    setField(4, L"");
+    SendMessageW(field(5), CB_SETCURSEL, 3, 0);
+    SendMessageW(field(6), CB_SETCURSEL, 5, 0);
+    SendMessageW(settings, WM_COMMAND, 30, (LPARAM)field(30));
+    auto uiSaved = readConfig();
+    check(uiSaved.model == L"b-model" && uiSaved.vision.empty() && uiSaved.effort == 3 && uiSaved.deepEffort == 5 &&
+          uiSaved.apps.at(L"reader.exe").context && !uiSaved.apps.at(synthetic).copy && get(2).empty(),
+          "saving model selection preserves app rules and clears hidden password");
     cfg = {};
     check(!autoCopySafe(L"windowsterminal.exe", UIA_DocumentControlTypeId) &&
               !autoCopySafe(L"test.exe", UIA_ButtonControlTypeId) &&
@@ -419,6 +470,20 @@ int checks(W args) {
     check(big.cx > small.cx && big.cy > small.cy && big.cy <= 653,
           "responsive card dimensions and height limit");
     check(wholeImage(L"README.md").empty(), "reject unsupported image data");
+    {
+        auto folder = fs::temp_directory_path() / (L"REIsaidSlides-" + to_wstring(GetCurrentProcessId()));
+        fs::create_directories(folder);
+        ofstream(folder / L"0.png") << "invalid";
+        fs::copy_file(L"assets/rei-smile.png", folder / L"1.png", fs::copy_options::overwrite_existing);
+        fs::copy_file(L"frames.png", folder / L"2.PNG", fs::copy_options::overwrite_existing);
+        album::Slide a, b, back;
+        album::nextSlide(folder.wstring(), L"", a);
+        album::nextSlide(folder.wstring(), a.file, b);
+        album::nextSlide(folder.wstring(), b.file, back);
+        check(!a.pixels.empty() && a.file.ends_with(L"1.png") && b.width == 768 && b.height < b.width &&
+              back.file == a.file, "album skips invalid files, scales and wraps");
+        fs::remove_all(folder);
+    }
     active = {};
     output.clear();
     if (args.size() > 7) {
@@ -427,9 +492,27 @@ int checks(W args) {
         c.model = L"text-test";
         c.vision = L"vision-test";
         c.key = L"test-key";
+        vector<W> ids;
+        auto status = checkModels(c, ids);
+        check(ids == vector<W>{L"text-test", L"vision-test"} && status.find(L"2") != W::npos,
+              "GET models filters, sorts and deduplicates IDs");
         Job j;
         j.id = serial;
         j.text = L"expression";
+        Config reasoning = c;
+        reasoning.model = L"effort-test";
+        check(translate(j, reasoning) == L"default", "omit default reasoning effort");
+        reasoning.effort = 3;
+        reasoning.deepEffort = 5;
+        check(translate(j, reasoning) == L"low", "translation effort");
+        j.deep = true;
+        check(translate(j, reasoning) == L"high", "explanation effort");
+        j.deep = false;
+        j.example = true;
+        check(translate(j, reasoning) == L"high", "example effort");
+        j.example = false;
+        reasoning.model = L"unsupported";
+        check(translate(j, reasoning).find(L"模型默认") != W::npos, "unsupported effort message");
         j.context = L"Gene expression increased.";
         check(translate(j, c) == L"表达", "text api");
         j.context.clear();
@@ -442,11 +525,23 @@ int checks(W args) {
                   !auxiliary(CF_HDROP),
               "browser clipboard metadata");
         cfg = c;
+        for (int i = 1; i < int(size(frameSizes)); ++i) {
+            cfg.frame = i;
+            placeBar();
+            expandBar(true);
+            int left = leftWing ? 0 : ballSize();
+            check(barAction(left + 44, wingTop()+36) == 2 && barAction(left + 330, wingTop()+36) == 6 &&
+                  barAction(leftWing ? wing+10 : 10, 12) == 1 && barAction(left+44, 2) == 0,
+                  "album hit targets " + to_string(ballSize()));
+            expandBar(false);
+        }
+        cfg.frame = 0;
         placeBar();
         check(!expanded && barAction(30, 30) == 1, "floating ball");
         expandBar(true);
-        check(barAction(leftWing ? 44 : 104, 36) == 2 && barAction(leftWing ? 190 : 250, 36) == 4 &&
-                  barAction(leftWing ? 260 : 320, 36) == 5 && barAction(leftWing ? 330 : 390, 36) == 6,
+        int origin = leftWing ? 0 : ballSize();
+        check(barAction(origin + 44, wingTop()+36) == 2 && barAction(origin + 190, wingTop()+36) == 4 &&
+                  barAction(origin + 260, wingTop()+36) == 5 && barAction(origin + 330, wingTop()+36) == 6,
               "ball actions");
         check(imageFormat(CF_DIB) && imageFormat(RegisterClipboardFormatW(L"WeChatScreenshotFormat")) &&
                   !imageFormat(CF_HDROP),

@@ -456,11 +456,10 @@ string png(HBITMAP bmp) {
         return {};
     return encodePixels(factory.Get(), src.Get());
 }
-string wholeImage(const W &path) {
-    ComPtr<IWICImagingFactory> f;
+ComPtr<IWICBitmapSource> imageSource(const W &path, ComPtr<IWICImagingFactory> &f, UINT &w, UINT &h) {
     ComPtr<IWICBitmapDecoder> decoder;
     ComPtr<IWICBitmapFrameDecode> frame;
-    UINT n = 0, w = 0, h = 0;
+    UINT n = 0;
     GUID kind{};
     if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&f))) ||
         FAILED(f->CreateDecoderFromFilename(path.c_str(), nullptr, GENERIC_READ,
@@ -489,6 +488,13 @@ string wholeImage(const W &path) {
         }
         PropVariantClear(&v);
     }
+    return src;
+}
+string wholeImage(const W &path) {
+    ComPtr<IWICImagingFactory> f;
+    UINT w = 0, h = 0;
+    auto src = imageSource(path, f, w, h);
+    if (!src) return {};
     for (UINT cap : {3200u, 2100u, 1450u}) {
         ComPtr<IWICBitmapSource> scaled = src;
         if (max(w, h) > cap) {

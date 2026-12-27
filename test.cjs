@@ -1,10 +1,15 @@
 const http=require("node:http"),fs=require("node:fs"),cp=require("node:child_process");
 const server=http.createServer((req,res)=>{
  let s="";req.on("data",v=>s+=v);req.on("end",()=>{
- const {model,messages}=JSON.parse(s),data=messages[1].content;
+ if(req.url==='/v1/models' && req.method==='GET' && req.headers.authorization==='Bearer test-key')
+   return res.end(JSON.stringify({data:[{id:'vision-test'},{id:'text-test'},{id:'text-test'},null,{id:5},{id:'bad\nname'}]}));
+ if(!s) return res.writeHead(400).end();
+ const {model,messages,reasoning_effort}=JSON.parse(s),data=messages[1].content;
  if(req.url!="/v1/chat/completions"||req.headers.authorization!=="Bearer test-key")return res.writeHead(401).end();
  const example=messages[0].content.includes("举一个例子");
  const deep=messages[0].content.includes("解读");
+ if(model==='effort-test')return res.end(JSON.stringify({choices:[{message:{content:reasoning_effort??'default'}}]}));
+ if(model==='unsupported')return res.writeHead(400).end('reasoning_effort is not supported');
  if(model==="denied")return res.writeHead(403).end();
  if(model==="offline")return req.socket.destroy();
  if(model==="gateway")return res.writeHead(502).end();

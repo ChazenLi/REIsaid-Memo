@@ -3,13 +3,43 @@
 103 RCDATA "assets/rei-winter.png"
 104 RCDATA "assets/rei-sky.jpg"
 105 RCDATA "assets/rei-breeze.jpg"
+106 RCDATA "assets/gallery/face01.jpg"
+107 RCDATA "assets/gallery/face02.jpg"
+108 RCDATA "assets/gallery/face03.jpg"
+109 RCDATA "assets/gallery/face04.jpg"
+110 RCDATA "assets/gallery/face05.jpg"
+111 RCDATA "assets/gallery/face06.jpg"
+112 RCDATA "assets/gallery/face07.jpg"
+113 RCDATA "assets/gallery/face08.jpg"
+114 RCDATA "assets/gallery/face09.jpg"
+115 RCDATA "assets/gallery/face10.jpg"
+116 RCDATA "assets/gallery/face11.jpg"
+117 RCDATA "assets/gallery/face12.jpg"
+118 RCDATA "assets/gallery/face13.jpg"
+119 RCDATA "assets/gallery/face14.jpg"
+120 RCDATA "assets/gallery/face15.jpg"
+201 RCDATA "assets/gallery/frame01.jpg"
+202 RCDATA "assets/gallery/frame02.jpg"
+203 RCDATA "assets/gallery/frame03.jpg"
+204 RCDATA "assets/gallery/frame04.jpg"
+205 RCDATA "assets/gallery/frame05.jpg"
+206 RCDATA "assets/gallery/frame06.jpg"
+207 RCDATA "assets/gallery/frame07.jpg"
+208 RCDATA "assets/gallery/frame08.jpg"
+209 RCDATA "assets/gallery/frame09.jpg"
+210 RCDATA "assets/gallery/frame10.jpg"
+211 RCDATA "assets/gallery/frame11.jpg"
+212 RCDATA "assets/gallery/frame12.jpg"
+213 RCDATA "assets/gallery/frame13.jpg"
+214 RCDATA "assets/gallery/frame14.jpg"
+215 RCDATA "assets/gallery/frame15.jpg"
 1 ICON "assets/reisaid.ico"
 2 ICON "assets/reading.ico"
 3 ICON "assets/done.ico"
 4 ICON "assets/warning.ico"
 1 VERSIONINFO
-FILEVERSION 0,14,2,0
-PRODUCTVERSION 0,14,2,0
+FILEVERSION 0,16,0,0
+PRODUCTVERSION 0,16,0,0
 FILEOS 0x40004
 FILETYPE 1
 BEGIN
@@ -18,11 +48,11 @@ BEGIN
   BLOCK "040904B0"
   BEGIN
    VALUE "FileDescription", "REIsaid"
-   VALUE "FileVersion", "0.14.2"
+   VALUE "FileVersion", "0.16.0"
    VALUE "InternalName", "REIsaid"
    VALUE "OriginalFilename", "REIsaid.exe"
    VALUE "ProductName", "REIsaid"
-   VALUE "ProductVersion", "0.14.2"
+   VALUE "ProductVersion", "0.16.0"
   END
  END
  BLOCK "VarFileInfo"

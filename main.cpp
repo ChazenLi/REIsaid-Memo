@@ -456,10 +456,9 @@ void toggleGlobal() {
     }
 }
 constexpr UINT_PTR portraitTimer = 15;
-constexpr UINT portraitInterval = 10 * 60 * 1000;
 void schedulePortrait() {
     KillTimer(mainWin, portraitTimer);
-    if (cfg.rotatePortrait && !SetTimer(mainWin, portraitTimer, portraitInterval, nullptr))
+    if (cfg.rotatePortrait && !SetTimer(mainWin, portraitTimer, cycleSeconds[cfg.interval] * 1000, nullptr))
         tip(L"无法启动头像轮换，请尝试重新开启。");
 }
 void switchPortrait(int index, bool rotate, bool persist) {
@@ -485,20 +484,80 @@ void switchPortrait(int index, bool rotate, bool persist) {
     for (auto h : {bar, card, settings})
         InvalidateRect(h, nullptr, FALSE);
 }
+constexpr int frameCommand = 100, intervalCommand = 120, folderCommand = 140, builtinCommand = 141;
+int nextPortrait() {
+    int first = cfg.frame && cfg.album.empty() ? smallPortraitCount : 0;
+    return cfg.portrait < first || cfg.portrait + 1 >= portraitCount ? first : cfg.portrait + 1;
+}
+void frameOption(int choice) {
+    W folder;
+    if (choice == folderCommand) {
+        folder = album::chooseFolder();
+        if (folder.empty()) return;
+    }
+    Config changed = cfg;
+    if (choice >= frameCommand && choice < frameCommand + int(size(frameSizes))) changed.frame = choice - frameCommand;
+    else if (choice >= intervalCommand && choice < intervalCommand + int(size(cycleSeconds))) {
+        changed.interval = choice - intervalCommand;
+        changed.rotatePortrait = true;
+    } else if (choice == folderCommand) {
+        changed.album = folder;
+        if (!changed.frame) changed.frame = 2;
+        changed.rotatePortrait = true;
+    } else if (choice == builtinCommand) changed.album.clear();
+    else return;
+    if (changed.frame && changed.album.empty() && changed.rotatePortrait && changed.portrait < smallPortraitCount)
+        changed.portrait = smallPortraitCount;
+    try { save(changed); } catch (...) { tip(L"无法保存相框设置。"); return; }
+    bool reload = changed.album != cfg.album || choice == folderCommand || !changed.frame;
+    cfg.portrait = draft.portrait = changed.portrait;
+    for (auto h : {card, settings}) InvalidateRect(h, nullptr, FALSE);
+    cfg.frame = draft.frame = changed.frame;
+    cfg.album = draft.album = changed.album;
+    cfg.interval = draft.interval = changed.interval;
+    cfg.rotatePortrait = draft.rotatePortrait = changed.rotatePortrait;
+    if (reload) album::reset();
+    if (album::current.file.empty()) album::advance(true);
+    if (!barWanted) { barWanted = true; placeBar(); }
+    else resizeBar();
+    schedulePortrait();
+}
 void menu() {
     HMENU m = CreatePopupMenu();
+    auto frame = CreatePopupMenu();
+    const wchar_t *sizes[] = {L"悬浮球", L"小相框", L"中相框", L"大相框", L"特大相框"};
+    static_assert(size(sizes) == size(frameSizes));
+    for (int i = 0; i < int(size(sizes)); ++i) {
+        W label = W(sizes[i]) + L" · " + to_wstring(frameSizes[i]);
+        AppendMenuW(frame, MF_STRING | (i == cfg.frame ? MF_CHECKED : 0), frameCommand + i, label.c_str());
+    }
+    AppendMenuW(frame, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(frame, MF_STRING | (cfg.album.empty() ? MF_CHECKED : 0), builtinCommand, L"使用内置图库");
+    AppendMenuW(frame, MF_STRING | (!cfg.album.empty() ? MF_CHECKED : 0), folderCommand, L"选择本地相册文件夹…");
+    AppendMenuW(m, MF_POPUP, (UINT_PTR)frame, L"悬浮窗尺寸与相册");
     auto art = CreatePopupMenu();
-    AppendMenuW(art, MF_STRING | (cfg.rotatePortrait ? MF_CHECKED : 0), 18, L"自动轮换（每 10 分钟）");
+    AppendMenuW(art, MF_STRING | (cfg.rotatePortrait ? MF_CHECKED : 0), 18, L"自动轮播");
+    auto times = CreatePopupMenu();
+    for (int i = 0; i < int(size(cycleSeconds)); ++i) {
+        auto seconds = cycleSeconds[i];
+        W text = seconds < 60 ? to_wstring(seconds) + L" 秒" : to_wstring(seconds / 60) + L" 分钟";
+        AppendMenuW(times, MF_STRING | (cfg.interval == i ? MF_CHECKED : 0), intervalCommand + i, text.c_str());
+    }
+    AppendMenuW(art, MF_POPUP, (UINT_PTR)times, L"轮播间隔");
     AppendMenuW(art, MF_STRING, 19, L"下一张");
     AppendMenuW(art, MF_SEPARATOR, 0, nullptr);
+    auto hd = CreatePopupMenu(), classics = CreatePopupMenu();
     for (int i = 0; i < portraitCount; ++i)
-        AppendMenuW(art, MF_STRING | (cfg.portrait == i ? MF_CHECKED : 0), 20 + i, portraitNames[i]);
-    AppendMenuW(m, MF_POPUP, (UINT_PTR)art, L"切换绫波丽头像");
+        AppendMenuW(i < smallPortraitCount ? classics : hd, MF_STRING | (cfg.portrait == i ? MF_CHECKED : 0),
+                    20 + i, portraitNames[i]);
+    AppendMenuW(art, MF_POPUP, (UINT_PTR)hd, L"高清画廊 · 固定一张");
+    AppendMenuW(art, MF_POPUP, (UINT_PTR)classics, L"经典头像 · 固定一张");
+    AppendMenuW(m, MF_POPUP, (UINT_PTR)art, L"轮播与头像");
     AppendMenuW(m, MF_STRING | (cfg.motion ? MF_CHECKED : 0), 8, L"光环与对话动效");
-    AppendMenuW(m, MF_STRING, 5, barWanted ? L"隐藏悬浮球" : L"显示悬浮球");
+    AppendMenuW(m, MF_STRING, 5, barWanted ? L"隐藏悬浮窗" : L"显示悬浮窗");
     AppendMenuW(m, MF_STRING, 6, L"移回屏幕右下方");
     AppendMenuW(m, MF_STRING | (cfg.automatic ? MF_CHECKED : 0), 9, L"全局自动划词\tAlt+P");
-    AppendMenuW(m, MF_STRING, 1, L"设置与应用例外");
+    AppendMenuW(m, MF_STRING, 1, L"模型设置");
     AppendMenuW(m, MF_STRING, 2, L"截图翻译\tAlt+S");
     AppendMenuW(m, MF_STRING, 7, L"打开整图翻译或解读…");
     AppendMenuW(m, MF_STRING, 3, L"关闭译窗\tAlt+X");
@@ -525,12 +584,17 @@ void menu() {
         }
         return;
     }
+    if (choice >= frameCommand && choice <= builtinCommand) {
+        frameOption(choice);
+        return;
+    }
     if (choice == 18) {
         switchPortrait(cfg.portrait, !cfg.rotatePortrait, true);
         return;
     }
     if (choice == 19) {
-        switchPortrait((cfg.portrait + 1) % portraitCount, cfg.rotatePortrait, true);
+        album::advance(true);
+        switchPortrait(nextPortrait(), cfg.rotatePortrait, true);
         return;
     }
     if (choice >= 20 && choice < 20 + portraitCount) {
@@ -561,6 +625,9 @@ LRESULT CALLBACK mainProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         return 0;
     }
     switch (m) {
+    case album::ready:
+        album::accept(w, l);
+        return 0;
     case WM_SETTINGCHANGE:
         hud::schedule();
         InvalidateRect(bar, nullptr, FALSE);
@@ -607,8 +674,10 @@ LRESULT CALLBACK mainProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         return 0;
     case WM_TIMER:
         if (w == portraitTimer) {
-            if (cfg.rotatePortrait)
-                switchPortrait((cfg.portrait + 1) % portraitCount, true, false);
+            if (cfg.rotatePortrait) {
+                if (barWanted) album::advance();
+                switchPortrait(nextPortrait(), true, false);
+            }
             return 0;
         }
         if (w == 11) {
@@ -839,8 +908,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR cmd, int) {
         tip(L"快捷键冲突，当前不可用：" + unavailable);
     if (!hook)
         tip(L"自动划词监听不可用，请使用快捷键。");
-    if (!cfg.model.empty())
-        ping(cfg);
+    album::advance(true);
     if (cfg.model.empty() || args == L"--settings")
         editSettings();
     MSG msg{};

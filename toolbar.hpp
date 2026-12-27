@@ -6,18 +6,24 @@ void choosePicture(W path = {});
 void dismiss();
 void notice(POINT, W, W label = {});
 bool barWanted = true, expanded = false, leftWing = true;
-constexpr int ball = 60, wing = 370, barW = ball + wing, barH = ball;
+#include "album.hpp"
+constexpr int wing = 370, barW = frameSizes[0] + wing, barH = frameSizes[0];
+int ballSize() { return frameSizes[cfg.frame]; }
+int wingTop() { return (ballSize() - 60) / 2; }
 void toggleGlobal();
 void paintBar(Glass &g, int hot = 0, bool open = true, bool left = true, W path = L"firefox.exe",
               bool enabled = true) {
     float x = open && left ? wing : 0;
-    float t = left ? 0 : ball;
+    float t = left ? 0 : ballSize();
     bool error = state == State::Failed;
     const auto halo = hud::now();
     g.d->Clear(ColorF(navy));
-    hud::portrait(g, x, 0, 60, halo, hot == 1);
-    if (!open)
-        return;
+    if (cfg.frame) album::paint(g, x, float(ballSize()), halo, hot == 1);
+    else hud::portrait(g, x, 0, float(ballSize()), halo, hot == 1);
+    if (!open) return;
+    D2D1_MATRIX_3X2_F previous;
+    g.d->GetTransform(&previous);
+    g.d->SetTransform(Matrix3x2F::Translation(0, float(wingTop())) * previous);
     g.cel(t + 2, 3, wing - 6, 51, 12, blue, 3, 2);
     hud::rim(g, t + 3.3f, 4.3f, wing - 8.6f, 48.4f, 10.7f, halo);
     W name = appName(path);
@@ -37,25 +43,28 @@ void paintBar(Glass &g, int hot = 0, bool open = true, bool left = true, W path 
     g.text(L"零语  /  00", t + 281, 5, 78, 13, paper, true);
     const wchar_t *names[] = {L"译选区", L"解读选区", L"截图翻译", L"打开整图",
                               cfg.automatic ? L"全局暂停" : L"全局开启"};
-    unsigned colors[] = {ice, paper, soft, paper, cfg.automatic ? 0xffaaa2 : ice};
+    unsigned colors[] = {ice, secondary, secondary, secondary, cfg.automatic ? 0xffaaa2 : ice};
     for (int i = 0; i < 5; i++) {
         float a = t + 9 + i * 71;
-        g.cel(a, 26, 65, 22, 4, hot == i + 2 ? 0xffffff : colors[i], 1.3f, 1.25f);
-        g.text(names[i], a, 28, 65, 12, outline, true, true);
+        g.cel(a, 26, 65, 22, 4, hot == i + 2 ? soft : colors[i], 1.3f, 1.25f);
+        g.text(names[i], a, 28, 65, 12, colors[i] == secondary && hot != i + 2 ? paper : outline, true, true);
     }
+    g.d->SetTransform(previous);
 }
 void shapeBar(int x, int y, int d) {
+    int ball = ballSize();
     auto u = [&](int i) { return MulDiv(i, d, 96); };
     int start = expanded && leftWing ? u(wing) : 0;
-    auto r = CreateEllipticRgn(start, 0, start + u(ball) + 1, u(ball) + 1);
+    auto r = cfg.frame ? CreateRoundRectRgn(start, 0, start + u(ball) + 1, u(ball) + 1, u(32), u(32))
+                       : CreateEllipticRgn(start, 0, start + u(ball) + 1, u(ball) + 1);
     if (expanded) {
         int t = leftWing ? 0 : u(ball);
-        auto wingR = CreateRoundRectRgn(t, u(1), t + u(wing) + 1, u(59), u(24), u(24));
+        auto wingR = CreateRoundRectRgn(t, u(wingTop()+1), t + u(wing) + 1, u(wingTop()+59), u(24), u(24));
         CombineRgn(r, r, wingR, RGN_OR);
         DeleteObject(wingR);
     }
     SetWindowRgn(bar, r, FALSE);
-    SetWindowPos(bar, HWND_TOPMOST, x - start, y, u(expanded ? barW : ball), u(ball), SWP_NOACTIVATE);
+    SetWindowPos(bar, HWND_TOPMOST, x - start, y, u(ball + (expanded ? wing : 0)), u(ball), SWP_NOACTIVATE);
     InvalidateRect(bar, nullptr, FALSE);
 }
 void expandBar(bool open) {
@@ -68,25 +77,45 @@ void expandBar(bool open) {
     MONITORINFO mi{};
     mi.cbSize = sizeof mi;
     GetMonitorInfoW(MonitorFromWindow(bar, MONITOR_DEFAULTTONEAREST), &mi);
-    leftWing = x - mi.rcWork.left >= MulDiv(wing, dpi, 96);
+    auto a = mi.rcWork;
+    int side = MulDiv(ballSize(), dpi, 96), span = MulDiv(wing, dpi, 96);
+    leftWing = x - a.left >= span || x - a.left >= a.right - x - side;
+    if (open && a.right - a.left >= side + span)
+        x = clamp<LONG>(x, a.left + (leftWing ? span : 0), a.right - side - (leftWing ? 0 : span));
     expanded = open;
     shapeBar(x, r.top, dpi);
 }
+void resizeBar() {
+    expandBar(false);
+    RECT r{};
+    GetWindowRect(bar, &r);
+    MONITORINFO mi{};
+    mi.cbSize = sizeof mi;
+    GetMonitorInfoW(MonitorFromWindow(bar, MONITOR_DEFAULTTONEAREST), &mi);
+    auto a = mi.rcWork;
+    int dpi = GetDpiForWindow(bar), b = MulDiv(ballSize(), dpi, 96);
+    shapeBar(clamp((r.left+r.right-b)/2, a.left, max(a.left,a.right-b)),
+             clamp((r.top+r.bottom-b)/2, a.top, max(a.top,a.bottom-b)), dpi);
+}
 void placeBar() {
+    int ball = ballSize();
     RECT a{};
     SystemParametersInfoW(SPI_GETWORKAREA, 0, &a, 0);
     int dpi = GetDpiForWindow(bar);
     expanded = false;
-    shapeBar(a.right - MulDiv(ball + 20, dpi, 96), a.bottom - MulDiv(ball + 70, dpi, 96), dpi);
+    shapeBar(max(a.left, a.right - MulDiv(ball + 20, dpi, 96)),
+             max(a.top, a.bottom - MulDiv(ball + 70, dpi, 96)), dpi);
     ShowWindow(bar, SW_SHOWNOACTIVATE);
 }
 int barAction(int x, int y) {
     if (!expanded)
         return 1;
+    int ball = ballSize();
     if (leftWing ? x >= wing : x < ball)
         return 1;
+    y -= wingTop();
     int u = leftWing ? x : x - ball;
-    return y >= 24 && u >= 7 && u < 362 ? 2 + (u - 7) / 71 : 0;
+    return y >= 24 && y < 52 && u >= 7 && u < 362 ? 2 + (u - 7) / 71 : 0;
 }
 LRESULT CALLBACK barProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     static int hot = 0, pressed = 0;
@@ -177,9 +206,9 @@ LRESULT CALLBACK barProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             mi.cbSize = sizeof mi;
             GetMonitorInfoW(MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST), &mi);
             RECT a = mi.rcWork;
-            int b = MulDiv(ball, dpi, 96);
-            SetWindowPos(h, HWND_TOPMOST, clamp(p.x - offset.x, a.left, a.right - b),
-                         clamp(p.y - offset.y, a.top, a.bottom - b), 0, 0, SWP_NOACTIVATE | SWP_NOSIZE);
+            int b = MulDiv(ballSize(), dpi, 96);
+            SetWindowPos(h, HWND_TOPMOST, clamp(p.x - offset.x, a.left, max(a.left, a.right - b)),
+                         clamp(p.y - offset.y, a.top, max(a.top, a.bottom - b)), 0, 0, SWP_NOACTIVATE | SWP_NOSIZE);
         }
         return 0;
     }

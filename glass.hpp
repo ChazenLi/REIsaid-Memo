@@ -3,16 +3,12 @@ ComPtr<ID2D1Factory> factory;
 ComPtr<IDWriteFactory> fonts;
 using namespace D2D1;
 constexpr unsigned outline = 0x091936, blue = 0x164893, navy = 0x102e66, ice = 0x96dcff, signal = 0xff534b,
-                   paper = 0xf2f8ff, soft = 0xc9e4ff;
-// Resources are square crops. Decode each once, only when first displayed.
-IWICBitmap *portraitPixels(int i) {
-    static ComPtr<IWICBitmap> cache[portraitCount];
-    if (i < 0 || i >= portraitCount)
-        return nullptr;
-    if (cache[i])
-        return cache[i].Get();
+                   paper = 0xf2f8ff, soft = 0xc9e4ff, surface = 0x315b91, well = 0x39669b,
+                   border = 0x749cca, hint = 0xcee7ff, secondary = 0x244c80;
+ComPtr<IWICBitmap> decodeResource(int resourceId) {
+    ComPtr<IWICBitmap> pixels;
     auto mod = GetModuleHandleW(nullptr);
-    auto resource = FindResourceW(mod, MAKEINTRESOURCEW(101 + i), RT_RCDATA);
+    auto resource = FindResourceW(mod, MAKEINTRESOURCEW(resourceId), RT_RCDATA);
     if (!resource)
         return nullptr;
     auto bytes = (BYTE *)LockResource(LoadResource(mod, resource));
@@ -30,10 +26,27 @@ IWICBitmap *portraitPixels(int i) {
         FAILED(f->CreateFormatConverter(&converted)) ||
         FAILED(converted->Initialize(frame.Get(), GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone,
                                      nullptr, 0, WICBitmapPaletteTypeCustom)) ||
-        FAILED(f->CreateBitmapFromSource(converted.Get(), WICBitmapCacheOnLoad, &cache[i])))
+        FAILED(f->CreateBitmapFromSource(converted.Get(), WICBitmapCacheOnLoad, &pixels)))
         return nullptr;
-    cache[i]->SetResolution(96, 96);
+    pixels->SetResolution(96, 96);
+    return pixels;
+}
+IWICBitmap *portraitPixels(int i) {
+    static ComPtr<IWICBitmap> cache[portraitCount];
+    if (i < 0 || i >= portraitCount) return nullptr;
+    if (!cache[i]) cache[i] = decodeResource(101 + i);
     return cache[i].Get();
+}
+IWICBitmap *galleryPixels(int i) {
+    // Hold only the visible large print, not the entire gallery.
+    static ComPtr<IWICBitmap> current;
+    static int last = -1;
+    if (i < smallPortraitCount || i >= portraitCount) return portraitPixels(i);
+    if (last != i) {
+        current = decodeResource(201 + i - smallPortraitCount);
+        last = i;
+    }
+    return current ? current.Get() : portraitPixels(i);
 }
 struct Glass {
     ID2D1RenderTarget *d;

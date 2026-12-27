@@ -147,14 +147,14 @@ float bodyHeight(float width, ID2D1SolidColorBrush *ink = nullptr) {
     auto split = output.find(L'\n');
     bool lead = term && split < 48;
     if (lead)
-        y += label(output.substr(0, split), 23, y, width - 46, 21, outline, true, true) + 4;
+        y += label(output.substr(0, split), 23, y, width - 46, 21, paper, true, true) + 4;
     if (term)
-        y += label(active.text, 23, y, width - 46, 14, 0x456286, false, true) + 6;
+        y += label(active.text, 23, y, width - 46, 14, hint, false, true) + 6;
     if (term) {
-        line(23, y, width - 23, 0xb8d3ef);
+        line(23, y, width - 23, border);
         y += 9;
     }
-    y += label(lead ? trim(output.substr(split + 1)) : output, 23, y, width - 46, 16, outline, false, true);
+    y += label(lead ? trim(output.substr(split + 1)) : output, 23, y, width - 46, 16, paper, false, true);
 
     return y;
 }
@@ -267,23 +267,24 @@ void paintCard(HWND h) {
         g.text(rawMath ? L"排版" : L"源码", width - 173, 18, 49, 13, outline, true, true);
     } else
         hud::rail(g, 175, 20, width - 302, halo);
-    g.cel(11, 60 + dy, width - 23, height - 108 - dy, 11, paper, 2.5f, 1.5f);
-    g.poly({{27, 61 + dy}, {34, 50 + dy}, {47, 61 + dy}}, paper);
+    g.cel(11, 60 + dy, width - 23, height - 108 - dy, 11, surface, 2.5f, 1.5f);
+    g.poly({{27, 61 + dy}, {34, 50 + dy}, {47, 61 + dy}}, surface);
     g.stroke(26, 60 + dy, 34, 50 + dy, outline, 1.6f);
     g.stroke(34, 50 + dy, 47, 60 + dy, outline, 1.6f);
     if (phase == Phase::Waiting) {
         for (int i = 0; i < 3; i++) {
             bool lit = animate && int(age / 180 % 3) == i;
-            g.dot(width - 61 + i * 13, 84 - (lit ? 3 : 0), 3.5f, 3.5f, lit ? blue : 0x83acd4);
+            g.dot(width - 61 + i * 13, 84 - (lit ? 3 : 0), 3.5f, 3.5f, lit ? paper : 0x81abdc);
         }
     }
     ComPtr<ID2D1SolidColorBrush> ink;
-    if (FAILED(target->CreateSolidColorBrush(ColorF(outline), &ink))) {
+    if (FAILED(target->CreateSolidColorBrush(ColorF(paper), &ink))) {
         target->EndDraw();
         return;
     }
-    g.cel(width - 116, 13, 71, 27, 5, pinned || hoverAction == 1 ? ice : paper);
-    g.text(pinned ? L"取消固定" : L"固定", width - 116, 18, 71, 13, outline, true, true);
+    bool highlightPin = pinned || hoverAction == 1;
+    g.cel(width - 116, 13, 71, 27, 5, highlightPin ? ice : secondary);
+    g.text(pinned ? L"取消固定" : L"固定", width - 116, 18, 71, 13, highlightPin ? outline : paper, true, true);
     if (hoverAction == 2)
         g.box(width - 39, 14, 27, 27, 7, navy);
     g.stroke(width - 30, 23, width - 21, 32, paper, 1.6f);
@@ -311,8 +312,9 @@ void paintCard(HWND h) {
     g.stroke(width - 15, height - 7, width - 7, height - 15, ice, 1.7f);
     g.stroke(width - 10, height - 6, width - 6, height - 10, ice, 1.6f);
     auto button = [&](float inset, float span, int id, W caption, unsigned color) {
-        g.cel(width - inset, height - 38, span, 29, 7, hoverAction == id ? 0xffffff : color, 1.8f, 1.4f);
-        g.text(caption, width - inset, height - 33, span, 13, outline, true, true);
+        bool subtle = (color == paper || color == soft) && hoverAction != id;
+        g.cel(width - inset, height - 38, span, 29, 7, subtle ? secondary : hoverAction == id ? soft : color, 1.8f, 1.4f);
+        g.text(caption, width - inset, height - 33, span, 13, subtle ? paper : outline, true, true);
     };
     if (phase == Phase::Waiting) {
         button(106, 86, 4, canGoBack() ? L"取消追问" : L"取消", soft);

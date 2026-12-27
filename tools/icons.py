@@ -1,4 +1,4 @@
-"""Generate REIsaid Twin-Zero 00 icons with Python 3 and Pillow."""
+"""Generate sculpted ceramic and backlit-crystal REIsaid Twin-Zero 00 icons."""
 from functools import lru_cache
 from io import BytesIO
 from pathlib import Path
@@ -7,11 +7,12 @@ from struct import pack
 from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
 ASSETS = Path(__file__).resolve().parents[1] / 'assets'
+# (highlight_rim, light, core, dark, deep_extrusion)
 PALETTES = {
-    'reisaid': ('#ffb5b8', '#ff424b', '#b8142d'),
-    'reading': ('#c4faff', '#1ec8ff', '#0072cc'),
-    'done': ('#b8ffe8', '#00db9f', '#007a73'),
-    'warning': ('#fff4ad', '#ffb618', '#c25a00'),
+    'reisaid': ('#ffd8da', '#ff8d93', '#ff3b47', '#bf132b', '#6e0618'),
+    'reading': ('#dcfeff', '#7ee8ff', '#17bfff', '#006dc9', '#003b78'),
+    'done': ('#d4fff1', '#68f7cb', '#00d49a', '#007870', '#00423f'),
+    'warning': ('#fff8cc', '#ffd866', '#ffb014', '#c45600', '#6e2a00'),
 }
 
 
@@ -54,7 +55,7 @@ def linear_gradient(size, p0, p1, stops):
     return img.convert('RGBA')
 
 
-def radial_sheen(size, center, radius, color, max_alpha):
+def radial_glow(size, center, radius, color, max_alpha, power=1.5):
     g = 256
     cx, cy = center[0] * g, center[1] * g
     rad = radius * g
@@ -66,7 +67,7 @@ def radial_sheen(size, center, radius, color, max_alpha):
         for x in range(g):
             dx = x - cx
             dist = (dx * dx + dy * dy) ** 0.5 / rad
-            a = max(0.0, 1.0 - dist) ** 1.4 * max_alpha
+            a = max(0.0, 1.0 - dist) ** power * max_alpha
             buf[idx] = r
             buf[idx + 1] = gr
             buf[idx + 2] = b
@@ -78,7 +79,7 @@ def radial_sheen(size, center, radius, color, max_alpha):
     return img
 
 
-def sample_cubic(p0, p1, p2, p3, steps=36):
+def sample_cubic(p0, p1, p2, p3, steps=40):
     pts = []
     for i in range(1, steps + 1):
         t = i / steps
@@ -109,6 +110,12 @@ def ring_mask(side, scale, ox, oy, outer_cmds, inner_cmds):
     inner = Image.new('L', (side, side), 0)
     ImageDraw.Draw(inner).polygon(eval_path(inner_cmds), fill=255)
     return ImageChops.subtract(outer, inner)
+
+
+def shift_mask(mask, dx, dy):
+    out = Image.new('L', mask.size, 0)
+    out.paste(mask, (int(round(dx)), int(round(dy))))
+    return out
 
 
 def zero_geometry(tiny):
@@ -152,60 +159,149 @@ def zero_geometry(tiny):
 def base_canvas(tiny):
     scale = 4
     side = 256 * scale
-    bg = linear_gradient(side, (0.12, 0.06), (0.88, 0.94),
-                         [(0.0, '#1e58b8'), (0.52, '#113575'), (1.0, '#091b3f')])
-    bg = Image.alpha_composite(bg, radial_sheen(side, (0.28, 0.20), 0.72, '#60a8ff', 0.22))
+    bg = linear_gradient(
+        side, (0.16, 0.04), (0.84, 0.96),
+        [(0.0, '#235ec4'), (0.48, '#103273'), (1.0, '#06132e')],
+    )
+    bg = Image.alpha_composite(bg, radial_glow(side, (0.28, 0.16), 0.72, '#74bcff', 0.24, 1.5))
+
+    if not tiny:
+        sweep = linear_gradient(
+            side, (0.0, 0.0), (0.72, 0.72),
+            [(0.0, '#e6f4ff'), (0.55, '#8ec8ff'), (1.0, '#12367a')],
+        )
+        sweep_alpha = Image.new('L', (side, side), 0)
+        ImageDraw.Draw(sweep_alpha).polygon(
+            [(0, 0), (side, 0), (int(side * 0.44), int(side * 0.56)), (0, int(side * 0.76))],
+            fill=26,
+        )
+        sweep.putalpha(sweep_alpha.filter(ImageFilter.GaussianBlur(radius=14 * scale)))
+        bg = Image.alpha_composite(bg, sweep)
+
     tile = Image.new('L', (side, side), 0)
     ImageDraw.Draw(tile).rounded_rectangle(
         (6 * scale, 6 * scale, 250 * scale - 1, 250 * scale - 1),
-        radius=56 * scale, fill=255)
+        radius=56 * scale, fill=255,
+    )
     bg.putalpha(tile)
-    rim = Image.new('RGBA', (side, side), (0, 0, 0, 0))
-    ImageDraw.Draw(rim).rounded_rectangle(
-        (7.5 * scale, 7.5 * scale, 248.5 * scale - 1, 248.5 * scale - 1),
-        radius=54.5 * scale, outline=(166, 220, 255, 56), width=int(round(2.5 * scale)))
-    bg = Image.alpha_composite(bg, rim)
 
-    ox, oy = (128.0, 128.0) if tiny else (128.0, 126.0)
+    # Flush directional sapphire bezel catch-light.
+    outer_rim_mask = Image.new('L', (side, side), 0)
+    ImageDraw.Draw(outer_rim_mask).rounded_rectangle(
+        (6.0 * scale, 6.0 * scale, 250.0 * scale - 1, 250.0 * scale - 1),
+        radius=56.0 * scale, outline=255, width=int(round(2.4 * scale)),
+    )
+    rim_grad = linear_gradient(
+        side, (0.18, 0.0), (0.82, 1.0),
+        [(0.0, '#dcf1ff'), (0.38, '#6cb2f5'), (1.0, '#102857')],
+    )
+    rim_alpha = linear_gradient(
+        side, (0.18, 0.0), (0.82, 1.0),
+        [(0.0, '#b0b0b0'), (0.42, '#464646'), (1.0, '#101010')],
+    ).convert('L')
+    rim_grad.putalpha(ImageChops.multiply(outer_rim_mask, rim_alpha))
+    bg = Image.alpha_composite(bg, rim_grad)
+
+    ox, oy = (128.0, 128.0) if tiny else (128.0, 125.5)
     left_cmds, right_cmds = zero_geometry(tiny)
     left_mask = ring_mask(side, scale, ox, oy, *left_cmds)
     right_mask = ring_mask(side, scale, ox, oy, *right_cmds)
 
     if not tiny:
         combined = ImageChops.lighter(left_mask, right_mask)
-        shadow = Image.new('RGBA', (side, side), (4, 13, 34, 115))
-        shadow.putalpha(combined.point(lambda a: int(a * 0.45)))
-        shifted = Image.new('RGBA', (side, side), (0, 0, 0, 0))
-        shifted.paste(shadow, (0, 6 * scale))
-        bg = Image.alpha_composite(bg, shifted.filter(ImageFilter.GaussianBlur(radius=6 * scale)))
+        contact = Image.new('RGBA', (side, side), (2, 7, 20, 255))
+        contact.putalpha(shift_mask(combined, 0, 3.0 * scale).point(lambda a: int(a * 0.58)))
+        bg = Image.alpha_composite(bg, contact.filter(ImageFilter.GaussianBlur(radius=2.2 * scale)))
 
-    white = linear_gradient(side, (0.18, 0.08), (0.82, 0.94),
-                            [(0.0, '#ffffff'), (0.62, '#edf5ff'), (1.0, '#c6dcf7')])
-    white.putalpha(left_mask)
-    return bg, white, right_mask
+        ambient = Image.new('RGBA', (side, side), (2, 8, 22, 255))
+        ambient.putalpha(shift_mask(combined, 0, 9.5 * scale).point(lambda a: int(a * 0.48)))
+        bg = Image.alpha_composite(bg, ambient.filter(ImageFilter.GaussianBlur(radius=8.5 * scale)))
+
+    # Assemble the sculpted matte-ceramic Left 0 once per tiny flag.
+    left_layer = Image.new('RGBA', (side, side), (0, 0, 0, 0))
+    if not tiny:
+        left_skirt = ImageChops.subtract(shift_mask(left_mask, 0, 2.6 * scale), left_mask)
+        skirt_grad = linear_gradient(side, (0.2, 0.2), (0.8, 0.9),
+                                     [(0.0, '#a8c1e2'), (1.0, '#7090ba')])
+        skirt_grad.putalpha(left_skirt)
+        left_layer = Image.alpha_composite(left_layer, skirt_grad)
+
+    left_face = linear_gradient(side, (0.18, 0.08), (0.82, 0.92),
+                                [(0.0, '#ffffff'), (0.52, '#eef5ff'), (1.0, '#c8dcf4')])
+    left_face.putalpha(left_mask)
+    left_layer = Image.alpha_composite(left_layer, left_face)
+
+    if not tiny:
+        top_lip = ImageChops.subtract(left_mask, shift_mask(left_mask, 0, 1.8 * scale))
+        top_alpha = ImageChops.multiply(top_lip.filter(ImageFilter.GaussianBlur(radius=0.6 * scale)),
+                                        left_mask)
+        top_img = Image.new('RGBA', (side, side), (255, 255, 255, 255))
+        top_img.putalpha(top_alpha.point(lambda a: int(a * 0.90)))
+        left_layer = Image.alpha_composite(left_layer, top_img)
+    else:
+        lip = ImageChops.subtract(left_mask, shift_mask(left_mask, 0, 1.8 * scale))
+        lip_img = Image.new('RGBA', (side, side), (255, 255, 255, 255))
+        lip_img.putalpha(lip.point(lambda a: int(a * 0.75)))
+        left_layer = Image.alpha_composite(left_layer, lip_img)
+
+    return bg, left_layer, right_mask
 
 
 @lru_cache(maxsize=8)
 def master_render(tiny, colors):
     scale = 4
     side = 256 * scale
-    light, core, dark = colors
-    bg, white, right_mask = base_canvas(tiny)
+    rim_col, light, core, dark, deep = colors
+    bg, left_layer, right_mask = base_canvas(tiny)
     canvas = bg.copy()
+
     if not tiny:
         r, g, b = hex_rgb(core)
-        glow = Image.new('RGBA', (side, side), (r, g, b, 255))
-        glow.putalpha(right_mask.point(lambda a: int(a * 0.50)))
-        canvas = Image.alpha_composite(canvas, glow.filter(ImageFilter.GaussianBlur(radius=7 * scale)))
-    canvas = Image.alpha_composite(canvas, white)
-    accent = linear_gradient(side, (0.18, 0.08), (0.82, 0.94),
-                             [(0.0, light), (0.48, core), (1.0, dark)])
-    accent.putalpha(right_mask)
-    return Image.alpha_composite(canvas, accent)
+        spill = Image.new('RGBA', (side, side), (r, g, b, 255))
+        spill.putalpha(shift_mask(right_mask, 0, 2.0 * scale).point(lambda a: int(a * 0.44)))
+        canvas = Image.alpha_composite(canvas, spill.filter(ImageFilter.GaussianBlur(radius=11 * scale)))
+
+    canvas = Image.alpha_composite(canvas, left_layer)
+
+    if not tiny:
+        right_skirt = ImageChops.subtract(shift_mask(right_mask, 0, 2.6 * scale), right_mask)
+        r_skirt_img = Image.new('RGBA', (side, side), (*hex_rgb(deep), 255))
+        r_skirt_img.putalpha(right_skirt)
+        canvas = Image.alpha_composite(canvas, r_skirt_img)
+
+    right_face = linear_gradient(side, (0.20, 0.10), (0.80, 0.90),
+                                 [(0.0, light), (0.42, core), (1.0, dark)])
+    if not tiny:
+        right_face = Image.alpha_composite(
+            right_face, radial_glow(side, (0.64, 0.44), 0.24, light, 0.42, 1.4))
+        eroded = right_mask.filter(ImageFilter.MinFilter(size=5))
+        edge_band = ImageChops.subtract(right_mask, eroded).filter(
+            ImageFilter.GaussianBlur(radius=1.5 * scale))
+        edge_shade = Image.new('RGBA', (side, side), (*hex_rgb(deep), 255))
+        edge_shade.putalpha(edge_band.point(lambda a: int(a * 0.32)))
+        right_face = Image.alpha_composite(right_face, edge_shade)
+
+    right_face.putalpha(right_mask)
+    canvas = Image.alpha_composite(canvas, right_face)
+
+    if not tiny:
+        r_top_lip = ImageChops.subtract(right_mask, shift_mask(right_mask, 0, 1.6 * scale))
+        r_alpha = ImageChops.multiply(
+            r_top_lip.filter(ImageFilter.GaussianBlur(radius=0.65 * scale)), right_mask)
+        r_lip_img = Image.new('RGBA', (side, side), (*hex_rgb(rim_col), 255))
+        r_lip_img.putalpha(r_alpha.point(lambda a: int(a * 0.62)))
+        canvas = Image.alpha_composite(canvas, r_lip_img)
+    else:
+        r_lip = ImageChops.subtract(right_mask, shift_mask(right_mask, 0, 1.8 * scale))
+        r_lip_img = Image.new('RGBA', (side, side), (255, 255, 255, 255))
+        r_lip_img.putalpha(r_lip.point(lambda a: int(a * 0.45)))
+        canvas = Image.alpha_composite(canvas, r_lip_img)
+
+    return canvas
 
 
 def render(size, colors):
-    # Use thicker strokes at <= 24 px so the twin zeroes stay crisp in the tray.
+    # Use thicker walls at <= 24 px so the twin zeroes stay crisp in the tray.
     return master_render(size <= 24, colors).resize((size, size), Image.Resampling.LANCZOS)
 
 

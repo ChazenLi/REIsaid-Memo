@@ -762,19 +762,19 @@ struct Document {
             if (y + p.h + 24 < 60 || y > bottom)
                 continue;
             if (p.paragraph) {
-                ink->SetColor(ColorF(outline));
+                ink->SetColor(ColorF(paper));
                 d->DrawTextLayout(Point2F(x, y), p.paragraph.Get(), ink);
-                ink->SetColor(ColorF(0x123c79));
+                ink->SetColor(ColorF(ice));
                 for (auto &t : p.pieces)
                     t.formula.draw(d, ink, x + t.x, y + t.y);
             } else {
                 auto &b = p.pieces.front().formula;
-                ink->SetColor(ColorF(0xe1efff));
+                ink->SetColor(ColorF(well));
                 d->FillRoundedRectangle(RoundedRect(RectF(x, y, x + width, y + p.h), 7, 7), ink);
-                ink->SetColor(ColorF(0x4683cd));
+                ink->SetColor(ColorF(ice));
                 d->FillRoundedRectangle(RoundedRect(RectF(x, y + 6, x + 3, y + p.h - 6), 1.5f, 1.5f), ink);
                 d->PushAxisAlignedClip(RectF(x + 8, y, x + width - 8, y + p.h), D2D1_ANTIALIAS_MODE_ALIASED);
-                ink->SetColor(ColorF(navy));
+                ink->SetColor(ColorF(hint));
                 b.draw(d, ink, x + max(12.f, (width - b.w * p.zoom) / 2) - p.offset, y + 11 + b.up * p.zoom,
                        p.zoom);
                 d->PopAxisAlignedClip();
@@ -783,16 +783,16 @@ struct Document {
                     for (int dir : {-1, 1}) {
                         float a = dir < 0 ? x + 14 : x + width - 14;
                         ink->SetColor(
-                            ColorF((dir < 0 ? p.offset > 0 : p.offset < p.overflow) ? blue : 0x98b7d7));
+                            ColorF((dir < 0 ? p.offset > 0 : p.offset < p.overflow) ? ice : border));
                         for (int sign : {-1, 1})
                             d->DrawLine(Point2F(a + dir * 3, mid), Point2F(a - dir * 2, mid + sign * 5), ink,
                                         2);
                     }
                     float track = width - 72, thumb = max(14.f, track * width / (width + p.overflow));
-                    ink->SetColor(ColorF(0xc2d8f0));
+                    ink->SetColor(ColorF(border));
                     d->DrawLine(Point2F(x + 36, mid), Point2F(x + width - 36, mid), ink, 2);
                     float a = x + 36 + (track - thumb) * p.offset / p.overflow;
-                    ink->SetColor(ColorF(blue));
+                    ink->SetColor(ColorF(ice));
                     d->DrawLine(Point2F(a, mid), Point2F(a + thumb, mid), ink, 3);
                 }
             }

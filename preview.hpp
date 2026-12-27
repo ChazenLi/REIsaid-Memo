@@ -1,9 +1,10 @@
 void preview() {
-    setField(40, L"已连接  ·  已找到配置的模型");
     setField(1, L"https://api.openai.com/v1");
     setField(2, L"demo-only");
     setField(3, L"text-model");
     setField(4, L"vision-model");
+    setField(40, L"已获取 2 个模型，可下拉选择或手填");
+    SendMessageW(field(6), CB_SETCURSEL, 4, 0);
     W p = L"C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe";
     draft.apps[p] = {true, false, true};
     addPath(p);
@@ -25,14 +26,15 @@ void preview() {
                                  nullptr))
             ofstream(file, ios::binary).write((char *)bytes.data(), n);
     };
-    auto width = portraitCount * 280;
-    capture(width, 318, "portraits.png", [width](HDC dc) {
-        glassDC(dc, {0, 0, width, 318}, 192, [](Glass &g) {
+    constexpr int columns = 5, width = columns * 280, height = ((portraitCount + columns - 1) / columns) * 318;
+    capture(width, height, "portraits.png", [](HDC dc) {
+        glassDC(dc, {0, 0, width, height}, 192, [](Glass &g) {
             g.d->Clear(ColorF(navy));
             for (int i = 0; i < portraitCount; ++i) {
                 cfg.portrait = i;
-                g.logo(15 + 140 * i, 11, 110);
-                g.text(portraitNames[i], 140 * i, 129, 140, 13, paper, true, true);
+                float x = float(140 * (i % columns)), y = float(159 * (i / columns));
+                g.logo(x + 15, y + 11, 110);
+                g.text(portraitNames[i], x, y + 129, 140, 13, paper, true, true);
             }
             cfg.portrait = 0;
         });
@@ -45,6 +47,26 @@ void preview() {
     });
     capture(barW * 2, barH * 2, "toolbar.png",
             [](HDC dc) { glassDC(dc, {0, 0, barW * 2, barH * 2}, 192, [](Glass &g) { paintBar(g); }); });
+    int frameWidth = 12;
+    for (auto s : frameSizes) frameWidth += s + 12;
+    int frameHeight = frameSizes[size(frameSizes) - 1] + 24;
+    capture(frameWidth * 2, frameHeight * 2, "frames.png", [=](HDC dc) {
+        glassDC(dc, {0, 0, frameWidth * 2, frameHeight * 2}, 192, [=](Glass &g) {
+            g.d->Clear(ColorF(navy));
+            float x = 12;
+            for (int i = 0; i < int(size(frameSizes)); ++i) {
+                float s = float(frameSizes[i]);
+                constexpr int picks[] = {0, 6, 13, 7, 5};
+                static_assert(size(picks) == size(frameSizes));
+                cfg.portrait = picks[i];
+                g.d->SetTransform(Matrix3x2F::Translation(x, (frameHeight-s)/2));
+                if (!i) hud::portrait(g, 0, 0, s, hud::now());
+                else album::paint(g, 0, s, hud::now(), false);
+                x += s + 12;
+            }
+            cfg.portrait = 0;
+        });
+    });
     RECT r;
     GetClientRect(settings, &r);
     SetWindowPos(settings, HWND_BOTTOM, -30000, -30000, 0, 0, SWP_NOACTIVATE | SWP_NOSIZE | SWP_SHOWWINDOW);
@@ -52,6 +74,7 @@ void preview() {
     capture(r.right, r.bottom, "settings.png", [](HDC dc) {
         SendMessageW(settings, WM_PRINTCLIENT, (WPARAM)dc, PRF_CLIENT | PRF_CHILDREN | PRF_ERASEBKGND);
         for (HWND child = GetWindow(settings, GW_CHILD); child; child = GetWindow(child, GW_HWNDNEXT)) {
+            if (!IsWindowVisible(child)) continue;
             RECT rc;
             GetWindowRect(child, &rc);
             MapWindowPoints(nullptr, settings, (POINT *)&rc, 2);
@@ -59,7 +82,7 @@ void preview() {
             SetViewportOrgEx(dc, rc.left, rc.top, nullptr);
             SendMessageW(child, WM_PRINT, (WPARAM)dc,
                          PRF_CLIENT | PRF_CHILDREN | PRF_NONCLIENT | PRF_ERASEBKGND);
-            if (GetDlgCtrlID(child) >= 1 && GetDlgCtrlID(child) <= 4) {
+            if (GetDlgCtrlID(child) >= 1 && GetDlgCtrlID(child) <= 2) {
                 SendMessageW(child, WM_PRINTCLIENT, (WPARAM)dc, PRF_CLIENT);
             }
             RestoreDC(dc, n);
