@@ -7,4 +7,4 @@
 - 冬日围巾：贞本义行画集限定版色纸，来自 [Animate Times](https://www.animatetimes.com/news/details.php?id=1784790597)。
 - 晴空侧颜、迎风回首：[KADOKAWA 在 PR TIMES 发布的两张手办照片](https://prtimes.jp/main/html/rd/p/000015039.000007006.html)。
 
-应用图标为独立绘制的钴蓝装甲、冰蓝环和单眼，底部带有 00 编号，不含上述头像。源码仓库中的 `tools/icons.py` 可用 Python 3 和 Pillow 重新生成图标，无需安装 Python 即可使用零语。
+应用图标为独立绘制的白色插入栓，含 00 编号、锁环和状态色带，不含上述头像。源码仓库中的 `tools/icons.py` 可用 Python 3 和 Pillow 重新生成图标，无需安装 Python 即可使用零语。

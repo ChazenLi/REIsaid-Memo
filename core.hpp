@@ -284,7 +284,7 @@ W translate(const Job &j, const Config &c, bool stream = true, bool *valid = nul
         {"messages", messages},
         {"stream",
          stream}}.dump();
-    Net session{WinHttpOpen(L"REIsaid/0.14", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, nullptr, nullptr, 0)};
+    Net session{WinHttpOpen(L"REIsaid/0.14.1", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, nullptr, nullptr, 0)};
     if (!session.h)
         return fail(Fault::Network, L"网络初始化失败。");
     WinHttpSetTimeouts(session.h, 6000, 8000, 15000, 55000);

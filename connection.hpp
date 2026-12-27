@@ -25,7 +25,7 @@ W checkModels(const Config &c) {
     bool tls = parts.nScheme == INTERNET_SCHEME_HTTPS;
     if (!tls && host != L"localhost" && host != L"127.0.0.1")
         return L"远程服务必须使用 HTTPS";
-    Net session{WinHttpOpen(L"REIsaid/0.14", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, nullptr, nullptr, 0)};
+    Net session{WinHttpOpen(L"REIsaid/0.14.1", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, nullptr, nullptr, 0)};
     if (!session.h)
         return L"无法初始化网络";
     WinHttpSetTimeouts(session.h, 4000, 6000, 6000, 12000);

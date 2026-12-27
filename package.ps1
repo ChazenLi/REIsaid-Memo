@@ -1,7 +1,7 @@
 ﻿param([string]$BuildDir='build')
 $ErrorActionPreference='Stop'
 Set-Location $PSScriptRoot
-$release='dist\REIsaid-0.14-win64'
+$release='dist\REIsaid-0.14.1-win64'
 New-Item -ItemType Directory -Path $release -Force|Out-Null
 $files = @("$BuildDir\REIsaid.exe",'README.md','样本标准差.md','JSON-LICENSE.txt','LLVM-LICENSE.txt','TESTS.md','BUG-REVIEW.md','SOURCES.md','tray.png','portraits.png','rei.png','toolbar.png','halo.gif','card.png','formula.png','equations.png','analysis.png','example.png','waiting.png','notice.png','settings.png')
 foreach($file in $files){
